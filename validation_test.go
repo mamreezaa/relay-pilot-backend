@@ -46,6 +46,7 @@ func TestAC6TwoHundredCharsAcceptedTwoHundredOneRejected(t *testing.T) {
 	}
 	code, body, ct := postTitle(t, h, strings.Repeat("a", 201))
 	expectRejected(t, code, body, ct)
+	doRequest(t, h, "GET", "/todos", "") // final state, logged for QA
 }
 
 func TestAC7LengthCountsGraphemeClusters(t *testing.T) {
@@ -58,6 +59,7 @@ func TestAC7LengthCountsGraphemeClusters(t *testing.T) {
 	}
 	code, body, ct := postTitle(t, h, strings.Repeat("👍", 201))
 	expectRejected(t, code, body, ct)
+	doRequest(t, h, "GET", "/todos", "") // final state, logged for QA
 }
 
 func TestAC8TitleIsTrimmed(t *testing.T) {
@@ -99,6 +101,7 @@ func TestAC11IDsAreSequentialAndNotUsedByRejects(t *testing.T) {
 	if _, body, _ := postTitle(t, h, "C"); body != `{"id":3,"title":"C","done":false}` {
 		t.Errorf("got %q", body)
 	}
+	doRequest(t, h, "GET", "/todos", "") // final state, logged for QA
 }
 
 func TestOversizedBodyIsRejected(t *testing.T) {

@@ -1,0 +1,142 @@
+# Spec: To-do API and iOS app (#8)
+
+## Intent
+People want their to-do list on their phone, and the list should live on a server so that a later web client or a second app can share it. This delivery adds a small Go to-do API in a new `relay-pilot-backend` repo. The API can create, list and complete tasks, and keeps them in memory. It also adds a SwiftUI iPhone app in a new `relay-pilot-ios` repo that uses the API. The existing React web app in `relay-pilot` stays as it is. The work is done when the QA report shows every AC passing, with backend `qa:` request/response lines and iOS simulator screenshots, and the QA owner approves it. (source: `prd.md` Problem, Goal, Success measure; answer 'Where should the code go?')
+
+## Requirements
+- **R1:** The Go API goes in a new repo, `relay-pilot-backend`, and the SwiftUI app goes in a new repo, `relay-pilot-ios`. Both are attached to this issue. The React web app in `relay-pilot` is not changed. A web client for the API comes in a later version. (source: answer 'Where should the code go?'; decision from PRD)
+- **R2:** Delivery order: the backend first, then the iOS app, which depends on the API contract. (source: decision from PRD; answer 'Where should the code go?')
+- **R3:** The backend needs Go 1.22 or later and uses the standard `net/http` with method-and-path routing (`POST /todos`, `GET /todos`, `POST /todos/{id}/complete`). Tasks are kept in an in-memory slice guarded by a mutex. The only third-party dependency is the grapheme library `github.com/rivo/uniseg`. (source: decisions from PRD; answer 'How does the API count the 1–200 characters')
+- **R4:** `POST /todos` with a valid title returns `201` and the new task, e.g. `{"id":1,"title":"Buy milk","done":false}`. (source: `prd.md` Requirement 1)
+- **R5:** The API trims leading and trailing Unicode whitespace from the title (`strings.TrimSpace`) and leaves internal line breaks as they are. A trimmed title of 1–200 grapheme clusters is accepted and stored in its trimmed form. An empty, too long, missing or non-string title, or malformed JSON, returns `400 {"error":"title must be 1-200 characters"}`. (source: `prd.md` Requirement 1; answer on grapheme counting; decisions; `relay-pilot/specs/1-todo-list/spec.md`)
+- **R6:** `POST /todos` ignores unknown JSON fields, so a new task always starts with `done:false`. (source: decision from PRD)
+- **R7:** IDs are sequential integers starting at 1 and are never reused while the process runs. (source: decision from PRD)
+- **R8:** `GET /todos` returns `200` and every task, oldest first. Done tasks keep their place. With no tasks it returns `[]`, not `null`. (source: `prd.md` Requirement 2; decisions)
+- **R9:** `POST /todos/{id}/complete` returns `200` and the task with `done:true`, including when the task is already done. An unknown or non-numeric id returns `404 {"error":"not found"}`. (source: `prd.md` Requirement 3; decision from PRD)
+- **R10:** Every response, including errors, has `Content-Type: application/json`. An unmatched path returns `404 {"error":"not found"}`. A wrong method on a known path returns `405 {"error":"method not allowed"}`. (source: decisions from PRD)
+- **R11:** The server listens on port `8090` by default, and the `PORT` env var overrides it. Tasks are kept in memory only and are lost when the server restarts. (source: `prd.md` Requirement 4 and Out of scope)
+- **R12:** Backend CI: `ci/test.sh` runs `go vet ./...` and `go test -v ./...`. `.github/workflows/ci.yml` runs it on `ubuntu-latest` with `actions/setup-go` on every PR. It does not copy the `package.json` early exit from `relay-pilot`. (source: answer 'How should backend CI run the Go tests?'; decision; `relay-pilot/.github/workflows/ci.yml`)
+- **R13:** Every backend AC has a Go test whose name carries the AC ID (e.g. `TestAC4…`). The test logs its request and response as a `qa:` line with `t.Logf`. A comment alone does not count. (source: `prd.md` Delivery notes; decision on AC numbering)
+- **R14:** XcodeGen generates the iOS project from a committed `project.yml`. The project has an app target, a unit-test target and a UI-test target, and targets iOS 27.2 on the iPhone 17 simulator. The bundle ID and target names are the builder's choice. (source: `prd.md` Delivery notes; decision from PRD)
+- **R15:** The API base URL defaults to `http://localhost:8090`, and the launch environment variable `API_BASE_URL` overrides it. `Info.plist` allows plain HTTP to localhost through ATS `NSAllowsLocalNetworking`. (source: `prd.md` Requirement 10; decision from PRD)
+- **R16:** On launch, the app shows a `ProgressView` while it fetches `GET /todos`. It then shows one row per task, in API order, with the task's title. Open rows show the SF Symbol `circle`. Done rows show `checkmark.circle.fill` and a struck-through title. The app fetches the list on launch only and has no pull-to-refresh. (source: `prd.md` Requirement 5; decisions)
+- **R17:** With no tasks, the app shows exactly "Nothing to do. Add your first task." (source: `prd.md` Requirement 6)
+- **R18:** The app has a single-line text field with the placeholder "New task" and an **Add** button that is always enabled. Add sends the trimmed title. If the trimmed title is empty, Add does nothing and sends no request. Add is not optimistic: the new task appears at the bottom of the list with an empty circle only after `201`, and then the field clears. (source: `prd.md` Requirement 7; decisions)
+- **R19:** The app does not check title length itself. If Add gets `400`, the app shows the API's `error` text under the text field, keeps the typed text and leaves the list as it is. The message hides when the text is edited or after the next successful Add. (source: answer 'what happens when the user taps Add with a title over 200 characters'; decision; `relay-pilot/specs/1-todo-list/spec.md`)
+- **R20:** Tapping an open row calls `POST /todos/{id}/complete`. The row changes to the done look only after `200`, not optimistically, and keeps its place. Tapping a done row does nothing. (source: `prd.md` Requirement 8; decisions)
+- **R21:** While an Add or Complete request is in flight, the Add button and that row ignore further taps. (source: decision from PRD)
+- **R22:** "Can't reach the server" replaces the list when the launch fetch, Add or Complete fails. That covers transport errors (`URLError`: connection refused, timeout, no network) and any other unexpected response (5xx, JSON that can't be decoded, `404` on Complete). The message stays until the next launch, and there is no retry control. (source: `prd.md` Requirement 9; answer 'Which failures trigger it'; decisions)
+- **R23:** Unit tests cover the API client (request building, JSON decoding, error mapping) and the view-model state. UI tests use an in-process stub HTTP server in the UI-test target that serves the API's JSON, with its URL passed in `API_BASE_URL`. For 'server down', `API_BASE_URL` points at a closed port. iOS test names carry the AC ID (e.g. `testAC25…`), and each UI-test AC ends with a screenshot attached with `lifetime = .keepAlways`. (source: `prd.md` Delivery notes; decisions)
+- **R24:** iOS CI: `ci/test.sh` on `macos-latest` installs XcodeGen with `brew` if it is missing, picks an available iPhone simulator instead of a hard-coded one, and runs the unit tests only. UI tests run on the Mac during QA, using a command documented in the iOS README (`xcodebuild test -only-testing:<UITestTarget>`). (source: `prd.md` Delivery notes; decision from PRD)
+- **R25:** Out of scope: delete, edit, due dates, reminders, sorting, accounts, sync, sharing, persistence across a server restart, App Store release, icons and dark-mode polish. (source: `prd.md` Out of scope)
+
+## Acceptance criteria
+- **AC1 (R1):** After delivery, `relay-pilot-backend` holds the Go module and `relay-pilot-ios` holds the XcodeGen project. `relay-pilot` has no changes from this issue.
+  - Example: `relay-pilot-backend/go.mod` and `relay-pilot-ios/project.yml` exist on `main`, and no commit or PR for #8 touches `relay-pilot`.
+- **AC2 (R2):** The backend PR is merged before the iOS PR.
+  - Example: the `relay-pilot-backend` PR for #8 shows an earlier merge time than the `relay-pilot-ios` PR for #8.
+- **AC3 (R3):** The module declares Go 1.22 or later and requires only `github.com/rivo/uniseg`. Routes are registered on a standard `http.ServeMux` with method-and-path patterns.
+  - Example: `go.mod` has `go 1.22` or later and a single `require` line for `github.com/rivo/uniseg`. The code registers the pattern `POST /todos/{id}/complete` on an `http.ServeMux`.
+- **AC4 (R4):** Creating a task with a valid title returns 201 and the task.
+  - Example: On a fresh server, `POST /todos {"title":"Buy milk"}` returns `201 {"id":1,"title":"Buy milk","done":false}`.
+- **AC5 (R5):** An empty or whitespace-only title is rejected.
+  - Example: `POST /todos {"title":""}` and `POST /todos {"title":"   "}` each return `400 {"error":"title must be 1-200 characters"}`, and `GET /todos` still returns `[]`.
+- **AC6 (R5):** 200 characters are accepted and 201 are rejected.
+  - Example: a title of 200 × `a` returns `201`. A title of 201 × `a` returns `400 {"error":"title must be 1-200 characters"}`.
+- **AC7 (R5):** Length is counted in grapheme clusters.
+  - Example: a title of 200 × `👍` returns `201`. A title of 201 × `👍` returns `400 {"error":"title must be 1-200 characters"}`.
+- **AC8 (R5):** The stored and returned title is trimmed.
+  - Example: `POST /todos {"title":"  Buy milk  "}` returns `201 {"id":1,"title":"Buy milk","done":false}`, and `GET /todos` shows `"title":"Buy milk"`.
+- **AC9 (R5):** Malformed JSON, a missing title or a non-string title is rejected.
+  - Example: the bodies `{"title":`, `{}` and `{"title":42}` each return `400 {"error":"title must be 1-200 characters"}`, and no task is created.
+- **AC10 (R6):** Unknown fields are ignored.
+  - Example: On a fresh server, `POST /todos {"title":"x","done":true,"id":7}` returns `201 {"id":1,"title":"x","done":false}`.
+- **AC11 (R7):** IDs are sequential from 1.
+  - Example: Creating "A" and "B" returns ids 1 and 2. A following `{"title":""}` returns 400, and then creating "C" returns id 3.
+- **AC12 (R8):** An empty list is `[]`.
+  - Example: On a fresh server, `GET /todos` returns `200` with the body exactly `[]`.
+- **AC13 (R8):** The list is oldest first, and done tasks keep their place.
+  - Example: Create "A", "B" and "C", then `POST /todos/1/complete`. `GET /todos` returns `200 [{"id":1,"title":"A","done":true},{"id":2,"title":"B","done":false},{"id":3,"title":"C","done":false}]`.
+- **AC14 (R9):** Complete returns the task with `done:true`, and sending it again also succeeds.
+  - Example: After creating "Buy milk", `POST /todos/1/complete` returns `200 {"id":1,"title":"Buy milk","done":true}`. Sending it again returns the same `200`.
+- **AC15 (R9):** An unknown or non-numeric id returns 404.
+  - Example: With no task 99, `POST /todos/99/complete` returns `404 {"error":"not found"}`. `POST /todos/abc/complete` returns `404 {"error":"not found"}`.
+- **AC16 (R10):** Every response is JSON, including 404 for unmatched paths and 405 for wrong methods.
+  - Example: `GET /nope` returns `404 {"error":"not found"}`. `DELETE /todos` returns `405 {"error":"method not allowed"}`. Both responses, and the 201 and 400 responses above, have `Content-Type: application/json`.
+- **AC17 (R11):** The port defaults to 8090 with a `PORT` override, and nothing persists across a restart.
+  - Example: Without `PORT`, `GET http://localhost:8090/todos` returns `[]`. With `PORT=9000`, port 9000 answers and port 8090 refuses the connection. After creating "Buy milk" and restarting the server, `GET /todos` returns `[]`.
+- **AC18 (R12):** Backend CI runs vet and the verbose tests on every PR.
+  - Example: Opening a PR on `relay-pilot-backend` runs the `ci` workflow on `ubuntu-latest`. Its log shows `go vet ./...`, `=== RUN   TestAC4` and `qa:` lines, and the check passes.
+- **AC19 (R13):** Each backend AC test carries its AC ID and logs a `qa:` line.
+  - Example: `go test -v -run TestAC4 ./...` prints `qa: POST /todos {"title":"Buy milk"} → 201 {"id":1,"title":"Buy milk","done":false}`, and each of AC4–AC17 has at least one `TestAC<n>…` test.
+- **AC20 (R14):** XcodeGen generates a project with three targets for iOS 27.2.
+  - Example: `xcodegen generate` in `relay-pilot-ios` exits with code 0. The generated project lists an app target, a unit-test target and a UI-test target with `IPHONEOS_DEPLOYMENT_TARGET = 27.2`, and the app builds and launches on the iPhone 17 simulator.
+- **AC21 (R15):** The base URL defaults to localhost:8090 and `API_BASE_URL` overrides it. ATS allows local HTTP.
+  - Example: With no `API_BASE_URL`, the client builds `GET http://localhost:8090/todos`. With `API_BASE_URL=http://127.0.0.1:5555`, it builds `GET http://127.0.0.1:5555/todos`. `Info.plist` has `NSAppTransportSecurity` → `NSAllowsLocalNetworking = true`.
+- **AC22 (R16):** On launch, the list shows one row per task in API order, with the open and done looks.
+  - Example: The stub returns `[{"id":1,"title":"Buy milk","done":false},{"id":2,"title":"Call mom","done":true}]`. The app shows "Buy milk" with `circle`, then "Call mom" with `checkmark.circle.fill` and a struck-through title.
+- **AC23 (R16):** A progress indicator shows during the launch fetch, and the list is fetched only on launch.
+  - Example: With the stub delaying `GET /todos` by 2 s, a progress indicator shows and then the list appears. The stub receives exactly one `GET /todos` per launch, and pulling down on the list sends no request.
+- **AC24 (R17):** The empty state shows when there are no tasks.
+  - Example: The stub returns `[]`. The app shows "Nothing to do. Add your first task." and no rows.
+- **AC25 (R18):** Add shows the new task at the bottom with an empty circle and clears the field.
+  - Example: With "Call mom" listed, typing "Buy milk" and tapping Add makes the stub receive `POST /todos {"title":"Buy milk"}`. "Buy milk" appears below "Call mom" with `circle`, and the field shows the placeholder "New task".
+- **AC26 (R18):** An empty or whitespace-only title does nothing.
+  - Example: Tapping Add with an empty field, or with "   ", sends no request. The list is unchanged and no message appears.
+- **AC27 (R18):** Add sends the trimmed title and is not optimistic.
+  - Example: With the stub delaying its `201` by 2 s, typing "  Buy milk  " and tapping Add sends `{"title":"Buy milk"}`. No row appears during the 2 s, and "Buy milk" appears after the response.
+- **AC28 (R19):** A `400` on Add shows the API's message, keeps the text and leaves the list unchanged. Editing the text hides the message.
+  - Example: The stub returns `400 {"error":"title must be 1-200 characters"}` for a title of 201 × `a`. Nothing is added, the field still holds 201 × `a`, and "title must be 1-200 characters" shows under it. Deleting one character hides the message.
+- **AC29 (R20):** Tapping an open row completes it through the API, and the row keeps its place.
+  - Example: With "Buy milk" (id 1, open) first and "Call mom" second, tapping "Buy milk" makes the stub receive `POST /todos/1/complete`. After `200 {"id":1,"title":"Buy milk","done":true}`, "Buy milk" is still first and shows `checkmark.circle.fill` and a struck-through title.
+- **AC30 (R20):** Tapping a done row does nothing.
+  - Example: Tapping the done "Call mom" row sends no request, and the row is unchanged.
+- **AC31 (R21):** Taps are ignored while a request is in flight.
+  - Example: With the stub delaying responses by 2 s, tapping Add 3 times in that window sends one `POST /todos` and adds one row. Tapping an open row 3 times sends one `POST /todos/{id}/complete`.
+- **AC32 (R22):** If the server can't be reached at launch, the app shows the server-down message.
+  - Example: With `API_BASE_URL=http://127.0.0.1:<closed port>`, the screen after launch shows "Can't reach the server", with no list and no retry button.
+- **AC33 (R22):** A transport error or unexpected response on Add or Complete replaces the list with the server-down message.
+  - Example: After the list loads, the stub answers `POST /todos` with `500`. Tapping Add replaces the list with "Can't reach the server". Unit tests map `URLError(.cannotConnectToHost)`, `URLError(.timedOut)`, `500`, the body `not json`, and `404` on Complete to the same server-down state.
+- **AC34 (R23):** iOS tests carry their AC ID. UI tests use the in-process stub and keep a screenshot.
+  - Example: `testAC25…` starts the in-process stub, passes its URL in `API_BASE_URL`, and its `.xcresult` holds a screenshot attachment that is kept after the test passes. Each of AC21–AC33 has at least one `testAC<n>…` test.
+- **AC35 (R24):** iOS CI runs the unit tests only, on an iPhone simulator it finds on the runner.
+  - Example: On `macos-latest` without XcodeGen, the `ci/test.sh` log shows `brew install xcodegen`, an iPhone simulator chosen from those installed, and only the unit-test target run, and the script exits with code 0.
+- **AC36 (R24):** The README's UI-test command passes on the Mac.
+  - Example: Running the README's `xcodebuild test … -only-testing:<UITestTarget>` with the iPhone 17 simulator ends with `** TEST SUCCEEDED **`.
+- **AC37 (R25):** Neither the app nor the API offers out-of-scope features.
+  - Example: The app has no delete, edit, sort, due-date, reminder, account or share control, and swiping a row reveals nothing. `DELETE /todos/1` and `PATCH /todos/1` return `404 {"error":"not found"}`.
+
+## Assumptions
+- The brief names the PRD `Todo-API-and-iOS-app-PRD`, but that file doesn't exist. The PRD is `prd.md`.
+- **QA question still unanswered ('under a second'):** following the existing decision, it is treated as a goal and not as a tested AC. No timing AC is included.
+- **Conflict still unanswered (iOS 27.2 vs the `macos-latest` runner):** the committed project keeps iOS 27.2 and the iPhone 17 simulator, as the PRD says. `ci/test.sh` selects the newest Xcode on the runner. If that Xcode's iOS SDK is older than 27.2, the script passes `IPHONEOS_DEPLOYMENT_TARGET=<runner SDK version>` to `xcodebuild` for the CI unit-test run only. As a result, the app must not use APIs that the runner's SDK doesn't have. Veto this if CI should fail instead, or if the deployment target should be lowered.
+- If `relay-pilot-ios` doesn't already come with a workflow that runs `ci/test.sh`, the builder adds `.github/workflows/ci.yml` on `macos-latest`, triggered on every PR.
+- The backend workflow triggers on `pull_request` (all branches) and on push to `main`. `actions/setup-go` reads the Go version from `go.mod` (`go-version-file`).
+- A rejected `POST /todos` does not use up an ID.
+- After `201`, the app appends the task from the response body. After `200` on Complete, it updates the row from the response body. It does not refetch the list.
+- When "Can't reach the server" shows, it replaces the whole screen content (list, text field and Add button), because nothing works until relaunch. The answer only says 'replaces the list', so veto this if the field should stay.
+- Any non-`400` 4xx on Add counts as an unexpected response and shows the server-down screen.
+- The app uses `URLSession` default timeouts. The builder may shorten them.
+- The iOS app shows the API's message (`title must be 1-200 characters`), not the web app's 'Keep it under 200 characters.'.
+- Repo and process ACs (AC1–AC3, AC18, AC20, AC35, AC36) are checked by QA from the repos and CI logs, not by named tests. AC21 and the error mapping in AC33 are unit tests. The other on-screen ACs (AC22–AC33) each get a UI test with a screenshot.
+- The `qa:` line format is `qa: <METHOD> <path> <request body> → <status> <response body>`.
+- `ci/test.sh` uses the iPhone 17 simulator when it is installed, and otherwise the first available iPhone simulator.
+- The backend README documents how to run the server (e.g. `go run .`) and `PORT`. The iOS README documents `xcodegen generate`, running against a local backend, and the UI-test command.
+- The following are the builder's choice: how the stub server is built (e.g. `NWListener`), the Go module path and file layout, the bundle ID, the target names and the accessibility identifiers.
+
+## Smoke checklist
+- [ ] In `relay-pilot-backend`, start the server (e.g. `go run .`). `curl -s localhost:8090/todos` prints `[]`.
+- [ ] `curl -si -X POST localhost:8090/todos -d '{"title":"Buy milk"}'` returns `201`, `Content-Type: application/json` and `{"id":1,"title":"Buy milk","done":false}`.
+- [ ] `curl -si -X POST localhost:8090/todos -d '{"title":""}'` returns `400 {"error":"title must be 1-200 characters"}`.
+- [ ] `curl -si -X POST localhost:8090/todos/99/complete` returns `404 {"error":"not found"}`. `curl -si -X DELETE localhost:8090/todos` returns `405 {"error":"method not allowed"}`.
+- [ ] `PORT=9000` serves on port 9000. After a restart, the list is `[]` again.
+- [ ] In `relay-pilot-ios`, run `xcodegen generate`, then run the app on the iPhone 17 simulator against the empty local backend. It shows "Nothing to do. Add your first task."
+- [ ] Type "Buy milk" and tap Add. It appears at the bottom with an empty circle, and the field clears.
+- [ ] Tap "Buy milk". It shows a checkmark and a struck-through title, and keeps its place. Tapping it again does nothing.
+- [ ] Tap Add with an empty field, then with only spaces. Nothing happens, and `curl localhost:8090/todos` shows no new task.
+- [ ] Paste a 201-character title and tap Add. 'title must be 1-200 characters' shows under the field and the text stays. Delete one character: the message hides. Tap Add: the task is added.
+- [ ] Stop the backend and relaunch the app. It shows "Can't reach the server" with no retry button. Start the backend and relaunch: the empty state is back.
+- [ ] With the app showing the list, stop the backend and tap Add. The list is replaced by "Can't reach the server".
+- [ ] The CI checks pass on the PRs for both repos. The backend log shows `qa:` lines, and the iOS log shows the unit tests running on an iPhone simulator.
+- [ ] On the Mac, the README's UI-test command passes, and the `.xcresult` holds a screenshot for each UI-test AC.
+- [ ] `relay-pilot` has no changes from this issue.

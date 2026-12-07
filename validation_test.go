@@ -23,7 +23,11 @@ func expectRejected(t *testing.T, code int, body, ct string) {
 
 func expectEmptyList(t *testing.T, h http.Handler) {
 	t.Helper()
-	if got := doRequest(t, h, "GET", "/todos", "").Body.String(); got != "[]" {
+	rec := doRequest(t, h, "GET", "/todos", "")
+	if rec.Code != 200 {
+		t.Errorf("list status = %d, want 200", rec.Code)
+	}
+	if got := rec.Body.String(); got != "[]" {
 		t.Errorf("list = %q, want []", got)
 	}
 }

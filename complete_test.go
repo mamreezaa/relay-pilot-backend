@@ -14,6 +14,9 @@ func TestAC13ListIsOldestFirstAndDoneKeepsPlace(t *testing.T) {
 		t.Fatalf("complete status = %d", rec.Code)
 	}
 	rec := doRequest(t, h, "GET", "/todos", "")
+	if rec.Code != 200 {
+		t.Fatalf("list status = %d", rec.Code)
+	}
 	want := `[{"id":1,"title":"A","done":true},{"id":2,"title":"B","done":false},{"id":3,"title":"C","done":false}]`
 	if rec.Body.String() != want {
 		t.Fatalf("body = %s, want %s", rec.Body.String(), want)

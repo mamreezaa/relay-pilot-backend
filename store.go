@@ -37,3 +37,16 @@ func (s *store) list() []Todo {
 	copy(out, s.todos)
 	return out
 }
+
+// complete marks the task with the given ID done (idempotent) and returns it.
+func (s *store) complete(id int) (Todo, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.todos {
+		if s.todos[i].ID == id {
+			s.todos[i].Done = true
+			return s.todos[i], true
+		}
+	}
+	return Todo{}, false
+}

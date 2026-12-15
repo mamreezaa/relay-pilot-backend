@@ -67,15 +67,16 @@ func TestUpgradeAC2ToolchainIsAtLeast1275(t *testing.T) {
 
 // The fixed versions come from vuln.go.dev. The govulncheck scan itself is run
 // by hand, because govulncheck in CI is out of scope.
+var advisories = []struct{ id, fixed string }{
+	{"GO-2026-7037", "go1.27.5"},
+	{"GO-2026-7038", "go1.27.5"},
+	{"GO-2026-7039", "go1.27.5"},
+	{"GO-2026-7049", "go1.27.5"},
+	{"GO-2026-7051", "go1.27.5"},
+	{"GO-2026-7052", "go1.27.5"},
+}
+
 func TestUpgradeAC3ToolchainFixesAllSixAdvisories(t *testing.T) {
-	advisories := []struct{ id, fixed string }{
-		{"GO-2026-7037", "go1.27.5"},
-		{"GO-2026-7038", "go1.27.5"},
-		{"GO-2026-7039", "go1.27.5"},
-		{"GO-2026-7049", "go1.27.5"},
-		{"GO-2026-7051", "go1.27.5"},
-		{"GO-2026-7052", "go1.27.5"},
-	}
 	rv := runtimeGo()
 	for _, a := range advisories {
 		if version.Compare(rv, a.fixed) < 0 {

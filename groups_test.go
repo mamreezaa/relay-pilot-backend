@@ -50,6 +50,17 @@ func TestAC81BadGroupNameRejected(t *testing.T) {
 	wantResp(t, rec, 201, `{"id":1,"name":"`+name+`"}`)
 }
 
+func TestAC81FamilyEmojiCountsAsOneCluster(t *testing.T) {
+	const family = "\U0001F468‍\U0001F469‍\U0001F467‍\U0001F466"
+	h := newHandler()
+	rec := doRequest(t, h, "POST", "/groups", `{"name":"`+strings.Repeat(family, 51)+`"}`)
+	wantResp(t, rec, 400, groupNameErr)
+	wantResp(t, doRequest(t, h, "GET", "/groups", ""), 200, `[]`)
+	name := strings.Repeat(family, 50)
+	rec = doRequest(t, h, "POST", "/groups", `{"name":"`+name+`"}`)
+	wantResp(t, rec, 201, `{"id":1,"name":"`+name+`"}`)
+}
+
 func TestAC82DuplicateGroupNameReturns409(t *testing.T) {
 	h := newHandler()
 	steps := []struct {

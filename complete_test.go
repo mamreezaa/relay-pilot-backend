@@ -17,7 +17,7 @@ func TestAC13ListIsOldestFirstAndDoneKeepsPlace(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("list status = %d", rec.Code)
 	}
-	want := `[{"id":1,"title":"A","done":true},{"id":2,"title":"B","done":false},{"id":3,"title":"C","done":false}]`
+	want := `[{"id":1,"title":"A","done":true,"groupId":null},{"id":2,"title":"B","done":false,"groupId":null},{"id":3,"title":"C","done":false,"groupId":null}]`
 	if rec.Body.String() != want {
 		t.Fatalf("body = %s, want %s", rec.Body.String(), want)
 	}
@@ -26,7 +26,7 @@ func TestAC13ListIsOldestFirstAndDoneKeepsPlace(t *testing.T) {
 func TestAC14CompleteReturnsDoneTaskAndIsIdempotent(t *testing.T) {
 	h := newHandler()
 	doRequest(t, h, "POST", "/todos", `{"title":"Buy milk"}`)
-	want := `{"id":1,"title":"Buy milk","done":true}`
+	want := `{"id":1,"title":"Buy milk","done":true,"groupId":null}`
 	for i := 0; i < 2; i++ {
 		rec := doRequest(t, h, "POST", "/todos/1/complete", "")
 		if rec.Code != http.StatusOK || rec.Body.String() != want {

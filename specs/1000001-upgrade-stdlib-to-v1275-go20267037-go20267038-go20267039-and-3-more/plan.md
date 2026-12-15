@@ -10,6 +10,6 @@ Upgrade stdlib to v1.27.5 with the Go package tool and update the lock file. Cha
 ## Slices
 
 ### S1: Upgrade stdlib to v1.27.5
-- ACs: AC1, AC2
+- ACs: AC1, AC2, AC3, AC4, AC5, AC6
 - Repo: mamreezaa/relay-pilot-backend
 - Depends on: none

@@ -1,6 +1,9 @@
 package main
 
-import "sync"
+import (
+	"strings"
+	"sync"
+)
 
 // Todo is one task as it appears in the JSON API.
 type Todo struct {
@@ -9,10 +12,18 @@ type Todo struct {
 	Done  bool   `json:"done"`
 }
 
+// Group is one task group as it appears in the JSON API.
+type Group struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
 type store struct {
-	mu     sync.Mutex
-	todos  []Todo
-	nextID int
+	mu          sync.Mutex
+	todos       []Todo
+	nextID      int
+	groups      []Group
+	nextGroupID int
 }
 
 func newStore() *store {
@@ -49,4 +60,29 @@ func (s *store) complete(id int) (Todo, bool) {
 		}
 	}
 	return Todo{}, false
+}
+
+// addGroup adds a group with the next sequential ID. It returns false when
+// the name is taken (ignoring case); the check and insert share one lock.
+func (s *store) addGroup(name string) (Group, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, g := range s.groups {
+		if strings.EqualFold(g.Name, name) {
+			return Group{}, false
+		}
+	}
+	s.nextGroupID++
+	g := Group{ID: s.nextGroupID, Name: name}
+	s.groups = append(s.groups, g)
+	return g, true
+}
+
+// listGroups returns a copy of all groups, oldest first; never nil.
+func (s *store) listGroups() []Group {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Group, len(s.groups))
+	copy(out, s.groups)
+	return out
 }

@@ -15,7 +15,7 @@ func TestAC4CreateReturns201AndTask(t *testing.T) {
 	if rec.Code != 201 {
 		t.Fatalf("status = %d, want 201", rec.Code)
 	}
-	if got, want := rec.Body.String(), `{"id":1,"title":"Buy milk","done":false}`; got != want {
+	if got, want := rec.Body.String(), `{"id":1,"title":"Buy milk","done":false,"groupId":null}`; got != want {
 		t.Fatalf("body = %q, want %q", got, want)
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
@@ -29,7 +29,7 @@ func TestAC10UnknownFieldsAreIgnored(t *testing.T) {
 	if rec.Code != 201 {
 		t.Fatalf("status = %d, want 201", rec.Code)
 	}
-	if got, want := rec.Body.String(), `{"id":1,"title":"x","done":false}`; got != want {
+	if got, want := rec.Body.String(), `{"id":1,"title":"x","done":false,"groupId":null}`; got != want {
 		t.Fatalf("body = %q, want %q", got, want)
 	}
 }
@@ -53,7 +53,7 @@ func TestListReturnsCreatedTasksOldestFirst(t *testing.T) {
 	doRequest(t, h, "POST", "/todos", `{"title":"A"}`)
 	doRequest(t, h, "POST", "/todos", `{"title":"B"}`)
 	rec := doRequest(t, h, "GET", "/todos", "")
-	want := `[{"id":1,"title":"A","done":false},{"id":2,"title":"B","done":false}]`
+	want := `[{"id":1,"title":"A","done":false,"groupId":null},{"id":2,"title":"B","done":false,"groupId":null}]`
 	if got := rec.Body.String(); got != want {
 		t.Fatalf("body = %q, want %q", got, want)
 	}
@@ -65,7 +65,7 @@ func TestCreateKeepsHTMLCharactersReadable(t *testing.T) {
 	if rec.Code != 201 {
 		t.Fatalf("status = %d, want 201", rec.Code)
 	}
-	if got, want := rec.Body.String(), `{"id":1,"title":"Tom & Jerry <3","done":false}`; got != want {
+	if got, want := rec.Body.String(), `{"id":1,"title":"Tom & Jerry <3","done":false,"groupId":null}`; got != want {
 		t.Fatalf("body = %q, want %q", got, want)
 	}
 }

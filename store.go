@@ -7,9 +7,10 @@ import (
 
 // Todo is one task as it appears in the JSON API.
 type Todo struct {
-	ID    int    `json:"id"`
-	Title string `json:"title"`
-	Done  bool   `json:"done"`
+	ID      int    `json:"id"`
+	Title   string `json:"title"`
+	Done    bool   `json:"done"`
+	GroupID *int   `json:"groupId"`
 }
 
 // Group is one task group as it appears in the JSON API.
@@ -30,14 +31,28 @@ func newStore() *store {
 	return &store{}
 }
 
-// add appends a new, not-done task with the next sequential ID.
-func (s *store) add(title string) Todo {
+// add appends a new, not-done task with the next sequential ID. It returns
+// false, storing nothing, when groupID names no group; the check and insert
+// share one lock.
+func (s *store) add(title string, groupID *int) (Todo, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if groupID != nil {
+		found := false
+		for _, g := range s.groups {
+			if g.ID == *groupID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return Todo{}, false
+		}
+	}
 	s.nextID++
-	t := Todo{ID: s.nextID, Title: title}
+	t := Todo{ID: s.nextID, Title: title, GroupID: groupID}
 	s.todos = append(s.todos, t)
-	return t
+	return t, true
 }
 
 // list returns a copy of all tasks, oldest first; never nil.

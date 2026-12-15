@@ -25,6 +25,19 @@ func validGroupName(raw string) (string, bool) {
 	return t, n >= 1 && n <= 50
 }
 
+// parseGroupID reads a task's groupId. Absent or null means no group; an
+// integer is returned as a pointer; anything else is not ok.
+func parseGroupID(raw json.RawMessage) (id *int, ok bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, true
+	}
+	var n int
+	if json.Unmarshal(raw, &n) != nil {
+		return nil, false
+	}
+	return &n, true
+}
+
 // readJSON reads a body of at most 1 MiB and decodes it into v.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -36,7 +49,8 @@ func newHandler() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /todos", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Title *string `json:"title"`
+			Title   *string         `json:"title"`
+			GroupID json.RawMessage `json:"groupId"`
 		}
 		if !readJSON(w, r, &in) || in.Title == nil {
 			writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
@@ -47,7 +61,17 @@ func newHandler() *http.ServeMux {
 			writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
 			return
 		}
-		writeJSON(w, http.StatusCreated, s.add(title))
+		groupID, ok := parseGroupID(in.GroupID)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "group not found")
+			return
+		}
+		t, ok := s.add(title, groupID)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "group not found")
+			return
+		}
+		writeJSON(w, http.StatusCreated, t)
 	})
 	mux.HandleFunc("GET /todos", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.list())

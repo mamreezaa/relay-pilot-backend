@@ -45,7 +45,7 @@ func TestAC6TwoHundredCharsAcceptedTwoHundredOneRejected(t *testing.T) {
 	h := newHandler()
 	ok := strings.Repeat("a", 200)
 	code, body, _ := postTitle(t, h, ok)
-	if code != 201 || body != `{"id":1,"title":"`+ok+`","done":false}` {
+	if code != 201 || body != `{"id":1,"title":"`+ok+`","done":false,"groupId":null}` {
 		t.Errorf("200 chars: got %d %q", code, body)
 	}
 	code, body, ct := postTitle(t, h, strings.Repeat("a", 201))
@@ -69,14 +69,14 @@ func TestAC7LengthCountsGraphemeClusters(t *testing.T) {
 func TestAC8TitleIsTrimmed(t *testing.T) {
 	h := newHandler()
 	rec := doRequest(t, h, "POST", "/todos", `{"title":"  Buy milk  "}`)
-	if rec.Code != 201 || rec.Body.String() != `{"id":1,"title":"Buy milk","done":false}` {
+	if rec.Code != 201 || rec.Body.String() != `{"id":1,"title":"Buy milk","done":false,"groupId":null}` {
 		t.Errorf("got %d %q", rec.Code, rec.Body.String())
 	}
 	if got := doRequest(t, h, "GET", "/todos", "").Body.String(); !strings.Contains(got, `"title":"Buy milk"`) {
 		t.Errorf("list = %q", got)
 	}
 	rec = doRequest(t, h, "POST", "/todos", `{"title":"\tLine 1\nLine 2\n"}`)
-	if rec.Code != 201 || rec.Body.String() != `{"id":2,"title":"Line 1\nLine 2","done":false}` {
+	if rec.Code != 201 || rec.Body.String() != `{"id":2,"title":"Line 1\nLine 2","done":false,"groupId":null}` {
 		t.Errorf("got %d %q", rec.Code, rec.Body.String())
 	}
 }
@@ -95,14 +95,14 @@ func TestAC11IDsAreSequentialAndNotUsedByRejects(t *testing.T) {
 	for _, c := range []struct {
 		title string
 		want  string
-	}{{"A", `{"id":1,"title":"A","done":false}`}, {"B", `{"id":2,"title":"B","done":false}`}} {
+	}{{"A", `{"id":1,"title":"A","done":false,"groupId":null}`}, {"B", `{"id":2,"title":"B","done":false,"groupId":null}`}} {
 		if _, body, _ := postTitle(t, h, c.title); body != c.want {
 			t.Errorf("got %q want %q", body, c.want)
 		}
 	}
 	code, body, ct := postTitle(t, h, "")
 	expectRejected(t, code, body, ct)
-	if _, body, _ := postTitle(t, h, "C"); body != `{"id":3,"title":"C","done":false}` {
+	if _, body, _ := postTitle(t, h, "C"); body != `{"id":3,"title":"C","done":false,"groupId":null}` {
 		t.Errorf("got %q", body)
 	}
 	doRequest(t, h, "GET", "/todos", "") // final state, logged for QA

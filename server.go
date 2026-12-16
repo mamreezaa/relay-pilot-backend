@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -142,7 +143,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	b := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	w.Write(b)
+	if _, err := w.Write(b); err != nil {
+		log.Printf("write response: %v", err)
+	}
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

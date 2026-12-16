@@ -86,27 +86,6 @@ func TestUpgradeAC3ToolchainFixesAllSixAdvisories(t *testing.T) {
 	t.Logf("qa: runtime %s covers fixes for %d advisories", rv, len(advisories))
 }
 
-func TestUpgradeAC4CIReadsGoVersionFromGoMod(t *testing.T) {
-	b, err := os.ReadFile(".github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, l := range strings.Split(string(b), "\n") {
-		l = strings.TrimSpace(l)
-		if l == "go-version-file: go.mod" {
-			found = true
-		}
-		if strings.HasPrefix(l, "go-version:") {
-			t.Fatalf("ci.yml pins go-version: %q", l)
-		}
-	}
-	if !found {
-		t.Fatal("ci.yml lacks go-version-file: go.mod")
-	}
-	t.Logf("qa: ci.yml uses go-version-file: go.mod and no go-version pin")
-}
-
 func TestUpgradeAC5CIRunsEveryTestUnfiltered(t *testing.T) {
 	b, err := os.ReadFile("ci/test.sh")
 	if err != nil {

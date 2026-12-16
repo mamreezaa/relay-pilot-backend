@@ -58,4 +58,4 @@ Errors:
 
 ## CI
 
-`.github/workflows/ci.yml` runs `ci/test.sh` (`go vet ./...`, `go test -v ./...`) on every pull request.
+`ci/test.sh` runs `go vet ./...` and `go test -v ./...`.

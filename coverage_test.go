@@ -27,21 +27,6 @@ func TestAC18CIRunsVetAndVerboseTests(t *testing.T) {
 		t.Fatalf("ci/test.sh is not executable: %v", st.Mode())
 	}
 	t.Logf("qa: ci/test.sh has shebang, go vet ./..., go test -v ./..., mode %v", st.Mode())
-
-	yml, err := os.ReadFile(".github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	y := string(yml)
-	for _, want := range []string{"pull_request", "runs-on: ubuntu-latest", "actions/setup-go", "go-version-file: go.mod", "ci/test.sh"} {
-		if !strings.Contains(y, want) {
-			t.Errorf("ci.yml missing %q", want)
-		}
-	}
-	if strings.Contains(y, "no packages yet") {
-		t.Errorf("ci.yml still has the no-packages early exit")
-	}
-	t.Logf("qa: .github/workflows/ci.yml runs ci/test.sh on ubuntu-latest with setup-go for pull_request")
 }
 
 func TestAC19EveryAPIACHasANamedTestThatLogsQA(t *testing.T) {

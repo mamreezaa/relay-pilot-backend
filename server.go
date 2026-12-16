@@ -18,15 +18,41 @@ func validTitle(raw string) (string, bool) {
 	return t, n >= 1 && n <= 200
 }
 
+// validGroupName trims raw and reports whether it is 1-50 grapheme clusters.
+func validGroupName(raw string) (string, bool) {
+	t := strings.TrimSpace(raw)
+	n := uniseg.GraphemeClusterCount(t)
+	return t, n >= 1 && n <= 50
+}
+
+// parseGroupID reads a task's groupId. Absent or null means no group; an
+// integer is returned as a pointer; anything else is not ok.
+func parseGroupID(raw json.RawMessage) (id *int, ok bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, true
+	}
+	var n int
+	if json.Unmarshal(raw, &n) != nil {
+		return nil, false
+	}
+	return &n, true
+}
+
+// readJSON reads a body of at most 1 MiB and decodes it into v.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	return err == nil && json.Unmarshal(body, v) == nil
+}
+
 func newHandler() *http.ServeMux {
 	s := newStore()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /todos", func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 		var in struct {
-			Title *string `json:"title"`
+			Title   *string         `json:"title"`
+			GroupID json.RawMessage `json:"groupId"`
 		}
-		if err != nil || json.Unmarshal(body, &in) != nil || in.Title == nil {
+		if !readJSON(w, r, &in) || in.Title == nil {
 			writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
 			return
 		}
@@ -35,7 +61,17 @@ func newHandler() *http.ServeMux {
 			writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
 			return
 		}
-		writeJSON(w, http.StatusCreated, s.add(title))
+		groupID, ok := parseGroupID(in.GroupID)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "group not found")
+			return
+		}
+		t, ok := s.add(title, groupID)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "group not found")
+			return
+		}
+		writeJSON(w, http.StatusCreated, t)
 	})
 	mux.HandleFunc("GET /todos", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.list())
@@ -53,8 +89,35 @@ func newHandler() *http.ServeMux {
 		}
 		writeJSON(w, http.StatusOK, t)
 	})
+	mux.HandleFunc("POST /groups", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Name *string `json:"name"`
+		}
+		if !readJSON(w, r, &in) || in.Name == nil {
+			writeError(w, http.StatusBadRequest, "group name must be 1-50 characters")
+			return
+		}
+		name, ok := validGroupName(*in.Name)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "group name must be 1-50 characters")
+			return
+		}
+		g, ok := s.addGroup(name)
+		if !ok {
+			writeError(w, http.StatusConflict, "group already exists")
+			return
+		}
+		writeJSON(w, http.StatusCreated, g)
+	})
+	mux.HandleFunc("GET /groups", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.listGroups())
+	})
 	// Method-less fallbacks: wrong method on a known path -> JSON 405.
 	mux.HandleFunc("/todos", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Allow", "GET, HEAD, POST")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	})
+	mux.HandleFunc("/groups", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "GET, HEAD, POST")
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	})

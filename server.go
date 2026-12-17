@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -45,6 +46,32 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return err == nil && json.Unmarshal(body, v) == nil
 }
 
+// requireTitle returns the trimmed title, or writes the 400 and reports false
+// when the body was not read or the title is missing or invalid. Call readJSON
+// in its own statement first: Go does not order it against reading the title
+// within one call's arguments.
+func requireTitle(w http.ResponseWriter, read bool, raw *string) (string, bool) {
+	if read && raw != nil {
+		if title, ok := validTitle(*raw); ok {
+			return title, true
+		}
+	}
+	writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
+	return "", false
+}
+
+// requireGroupName is requireTitle for a group name; the same rule about
+// calling readJSON first applies.
+func requireGroupName(w http.ResponseWriter, read bool, raw *string) (string, bool) {
+	if read && raw != nil {
+		if name, ok := validGroupName(*raw); ok {
+			return name, true
+		}
+	}
+	writeError(w, http.StatusBadRequest, "group name must be 1-50 characters")
+	return "", false
+}
+
 func newHandler() *http.ServeMux {
 	s := newStore()
 	mux := http.NewServeMux()
@@ -53,13 +80,9 @@ func newHandler() *http.ServeMux {
 			Title   *string         `json:"title"`
 			GroupID json.RawMessage `json:"groupId"`
 		}
-		if !readJSON(w, r, &in) || in.Title == nil {
-			writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
-			return
-		}
-		title, ok := validTitle(*in.Title)
+		read := readJSON(w, r, &in)
+		title, ok := requireTitle(w, read, in.Title)
 		if !ok {
-			writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
 			return
 		}
 		groupID, ok := parseGroupID(in.GroupID)
@@ -90,17 +113,35 @@ func newHandler() *http.ServeMux {
 		}
 		writeJSON(w, http.StatusOK, t)
 	})
+	mux.HandleFunc("PATCH /todos/{id}", func(w http.ResponseWriter, r *http.Request) {
+		// The id is checked before the body: an unknown id is 404 whatever the body is.
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil || !s.hasTodo(id) {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		var in struct {
+			Title *string `json:"title"`
+		}
+		read := readJSON(w, r, &in)
+		title, ok := requireTitle(w, read, in.Title)
+		if !ok {
+			return
+		}
+		t, ok := s.setTitle(id, title)
+		if !ok {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, t)
+	})
 	mux.HandleFunc("POST /groups", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Name *string `json:"name"`
 		}
-		if !readJSON(w, r, &in) || in.Name == nil {
-			writeError(w, http.StatusBadRequest, "group name must be 1-50 characters")
-			return
-		}
-		name, ok := validGroupName(*in.Name)
+		read := readJSON(w, r, &in)
+		name, ok := requireGroupName(w, read, in.Name)
 		if !ok {
-			writeError(w, http.StatusBadRequest, "group name must be 1-50 characters")
 			return
 		}
 		g, ok := s.addGroup(name)
@@ -113,6 +154,32 @@ func newHandler() *http.ServeMux {
 	mux.HandleFunc("GET /groups", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.listGroups())
 	})
+	mux.HandleFunc("PATCH /groups/{id}", func(w http.ResponseWriter, r *http.Request) {
+		// The id is checked before the body, as in PATCH /todos/{id}.
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil || !s.hasGroup(id) {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		var in struct {
+			Name *string `json:"name"`
+		}
+		read := readJSON(w, r, &in)
+		name, ok := requireGroupName(w, read, in.Name)
+		if !ok {
+			return
+		}
+		g, err := s.renameGroup(id, name)
+		if errors.Is(err, errNameTaken) {
+			writeError(w, http.StatusConflict, "group already exists")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, g)
+	})
 	// Method-less fallbacks: wrong method on a known path -> JSON 405.
 	mux.HandleFunc("/todos", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "GET, HEAD, POST")
@@ -120,6 +187,14 @@ func newHandler() *http.ServeMux {
 	})
 	mux.HandleFunc("/groups", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "GET, HEAD, POST")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	})
+	mux.HandleFunc("/todos/{id}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Allow", "PATCH")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	})
+	mux.HandleFunc("/groups/{id}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Allow", "PATCH")
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	})
 	mux.HandleFunc("/todos/{id}/complete", func(w http.ResponseWriter, r *http.Request) {

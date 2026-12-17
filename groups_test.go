@@ -133,9 +133,14 @@ func TestAC85WrongMethodAndUnknownGroupPathReturnJSON(t *testing.T) {
 			t.Fatalf("%s Allow = %q", m, a)
 		}
 	}
-	for _, c := range [][2]string{{"GET", "/groups/1"}, {"GET", "/groups/"}, {"POST", "/groups/1"}} {
-		wantResp(t, doRequest(t, h, c[0], c[1], ""), 404, `{"error":"not found"}`)
+	for _, m := range []string{"GET", "POST"} {
+		rec := doRequest(t, h, m, "/groups/1", "")
+		wantResp(t, rec, 405, `{"error":"method not allowed"}`)
+		if a := rec.Header().Get("Allow"); a != "PATCH" {
+			t.Fatalf("%s /groups/1 Allow = %q", m, a)
+		}
 	}
+	wantResp(t, doRequest(t, h, "GET", "/groups/", ""), 404, `{"error":"not found"}`)
 }
 
 func TestAC86GroupListIsOldestFirstAndBracketsWhenEmpty(t *testing.T) {

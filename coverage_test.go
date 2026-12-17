@@ -69,6 +69,53 @@ func TestAC19EveryAPIACHasANamedTestThatLogsQA(t *testing.T) {
 	t.Logf("qa: %s", strings.Join(parts, " "))
 }
 
+func TestAC164EveryPatchTestNamesItsAC(t *testing.T) {
+	files, err := filepath.Glob("*_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`^TestAC\d+`)
+	checked := 0
+	fset := token.NewFileSet()
+	for _, f := range files {
+		file, err := parser.ParseFile(fset, f, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range file.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil || fn.Body == nil || !strings.HasPrefix(fn.Name.Name, "Test") {
+				continue
+			}
+			if fn.Name.Name == t.Name() || !hasPatchLiteral(fn.Body) {
+				continue
+			}
+			checked++
+			if !re.MatchString(fn.Name.Name) {
+				t.Errorf("%s (%s) tests PATCH but does not name its AC", fn.Name.Name, f)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("found no test that uses PATCH")
+	}
+	t.Logf("qa: %d PATCH tests checked for an AC in their name", checked)
+}
+
+// hasPatchLiteral reports whether body contains the string literal "PATCH".
+func hasPatchLiteral(body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			if s, err := strconv.Unquote(lit.Value); err == nil && s == "PATCH" {
+				found = true
+			}
+		}
+		return true
+	})
+	return found
+}
+
 // logsQA reports whether body directly calls doRequest or t.Logf with a "qa: literal.
 func logsQA(body *ast.BlockStmt) bool {
 	found := false

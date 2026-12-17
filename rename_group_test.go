@@ -151,7 +151,7 @@ func TestAC133OtherMethodsOnAGroupReturn405(t *testing.T) {
 	wantResp(t, doRequest(t, h, "GET", "/groups", ""), 200, `[{"id":1,"name":"x"}]`)
 }
 
-func TestRenameGroupKeepsHTMLCharactersReadable(t *testing.T) {
+func TestAC128RenameGroupKeepsHTMLCharactersReadable(t *testing.T) {
 	h := newHandler()
 	doRequest(t, h, "POST", "/groups", `{"name":"x"}`)
 	wantResp(t, doRequest(t, h, "PATCH", "/groups/1", `{"name":"Home & <Garden>"}`), 200,

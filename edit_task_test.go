@@ -88,7 +88,7 @@ func TestAC133OtherMethodsOnATaskReturn405(t *testing.T) {
 		`[{"id":1,"title":"x","done":false,"groupId":null}]`)
 }
 
-func TestPatchTitleKeepsHTMLCharactersReadable(t *testing.T) {
+func TestAC125PatchTitleKeepsHTMLCharactersReadable(t *testing.T) {
 	h := newHandler()
 	doRequest(t, h, "POST", "/todos", `{"title":"x"}`)
 	wantResp(t, doRequest(t, h, "PATCH", "/todos/1", `{"title":"Tom & Jerry <3"}`), 200,

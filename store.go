@@ -77,6 +77,32 @@ func (s *store) complete(id int) (Todo, bool) {
 	return Todo{}, false
 }
 
+// hasTodo reports whether a task has the given ID.
+func (s *store) hasTodo(id int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.todos {
+		if t.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// setTitle changes only the title of the task with the given ID and returns
+// the task; false when no task has the ID.
+func (s *store) setTitle(id int, title string) (Todo, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.todos {
+		if s.todos[i].ID == id {
+			s.todos[i].Title = title
+			return s.todos[i], true
+		}
+	}
+	return Todo{}, false
+}
+
 // addGroup adds a group with the next sequential ID. It returns false when
 // the name is taken (ignoring case); the check and insert share one lock.
 func (s *store) addGroup(name string) (Group, bool) {

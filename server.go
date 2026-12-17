@@ -90,6 +90,32 @@ func newHandler() *http.ServeMux {
 		}
 		writeJSON(w, http.StatusOK, t)
 	})
+	mux.HandleFunc("PATCH /todos/{id}", func(w http.ResponseWriter, r *http.Request) {
+		// The id is checked before the body: an unknown id is 404 whatever the body is.
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil || !s.hasTodo(id) {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		var in struct {
+			Title *string `json:"title"`
+		}
+		if !readJSON(w, r, &in) || in.Title == nil {
+			writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
+			return
+		}
+		title, ok := validTitle(*in.Title)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
+			return
+		}
+		t, ok := s.setTitle(id, title)
+		if !ok {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, t)
+	})
 	mux.HandleFunc("POST /groups", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Name *string `json:"name"`
@@ -120,6 +146,10 @@ func newHandler() *http.ServeMux {
 	})
 	mux.HandleFunc("/groups", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "GET, HEAD, POST")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	})
+	mux.HandleFunc("/todos/{id}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Allow", "PATCH")
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	})
 	mux.HandleFunc("/todos/{id}/complete", func(w http.ResponseWriter, r *http.Request) {

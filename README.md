@@ -32,6 +32,12 @@ Complete a task:
 curl -i -X POST localhost:8090/todos/1/complete
 ```
 
+Change a task's title (only the title changes):
+
+```
+curl -i -X PATCH -d '{"title":"Oat milk"}' localhost:8090/todos/1
+```
+
 Create a group (a name of 1-50 characters, unique ignoring case):
 
 ```
@@ -52,9 +58,12 @@ curl -i -d '{"title":"Buy milk","groupId":1}' localhost:8090/todos
 
 Errors:
 
+- `400 {"error":"title must be 1-200 characters"}` when a title is missing, empty or too long.
 - `400 {"error":"group name must be 1-50 characters"}` when a group name is missing, empty or too long.
 - `409 {"error":"group already exists"}` when a group name is already used.
 - `400 {"error":"group not found"}` when a task's `groupId` names no group.
+- `404 {"error":"not found"}` when a path or id does not exist.
+- `405 {"error":"method not allowed"}` when a path does not take the method, with the methods it takes in `Allow`.
 
 ## CI
 

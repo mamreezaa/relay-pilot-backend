@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -335,6 +337,93 @@ func (p *serverProcess) waitExit(t *testing.T) bool {
 	}
 }
 
+// freePort returns a port that was free on 127.0.0.1 a moment ago. Nothing
+// listens on it any more.
+func freePort(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, err := net.SplitHostPort(ln.Addr().String())
+	ln.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return port
+}
+
+// answerWait limits the wait for the first answer of a server.
+const answerWait = 5 * time.Second
+
+// awaitAnswer repeats GET /todos on port until it is answered. It returns an
+// error with the process log when limit passes or the process has exited.
+func (p *serverProcess) awaitAnswer(port string, limit time.Duration) (status int, body string, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	go func() {
+		select {
+		case <-p.exited:
+			cancel() // ends a request that is still waiting
+		case <-ctx.Done():
+		}
+	}()
+
+	for {
+		status, body, err = getTodos(ctx, port)
+		pause := 20 * time.Millisecond
+		if err == nil {
+			// The server logs its address before it binds, so the answer can come
+			// from another process while this one is about to fail its own bind.
+			pause = 100 * time.Millisecond
+		}
+		select {
+		case <-p.exited:
+			return 0, "", fmt.Errorf("no answer on port %s: server exited, log: %q", port, p.log)
+		case <-time.After(pause):
+		}
+		if err == nil {
+			return status, body, nil
+		}
+		if ctx.Err() != nil {
+			return 0, "", fmt.Errorf("no answer on port %s within %v: %w, log: %q", port, limit, err, p.log)
+		}
+	}
+}
+
+// getTodos sends one GET /todos to port and returns the status and the body.
+func getTodos(ctx context.Context, port string) (int, string, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:"+port+"/todos", nil)
+	if err != nil {
+		return 0, "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b), err
+}
+
+// startOnTakenPort starts a server, waits until it answers, and then starts a
+// second one on the same port.
+func startOnTakenPort(t *testing.T) (first, second *serverProcess, port string) {
+	t.Helper()
+	bin := buildServer(t)
+	port = freePort(t)
+	first, _ = startServer(t, bin, port)
+	status, body, err := first.awaitAnswer(port, answerWait)
+	if err != nil {
+		t.Fatalf("first server: %v", err)
+	}
+	if status != 200 {
+		t.Fatalf("first server: got %d %q, want 200, log: %q", status, body, first.log)
+	}
+	second, _ = startServer(t, bin, port)
+	return first, second, port
+}
+
 func TestSecurityAC2DefaultPortIs8090(t *testing.T) {
 	_, line := startServer(t, buildServer(t), "")
 	if !strings.HasSuffix(line, "listening on :8090") {
@@ -344,21 +433,11 @@ func TestSecurityAC2DefaultPortIs8090(t *testing.T) {
 }
 
 func TestSecurityAC2StartFailureIsLoggedAndExits(t *testing.T) {
-	ln, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ln.Close() })
-	_, port, err := net.SplitHostPort(ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	p, _ := startServer(t, buildServer(t), port)
-	if !p.waitExit(t) {
+	_, second, port := startOnTakenPort(t)
+	if !second.waitExit(t) {
 		t.FailNow()
 	}
-	code, out := p.cmd.ProcessState.ExitCode(), p.log.String()
+	code, out := second.cmd.ProcessState.ExitCode(), second.log.String()
 	if code <= 0 {
 		t.Errorf("exit code = %d, want a non-zero exit", code)
 	}
@@ -371,46 +450,256 @@ func TestSecurityAC2StartFailureIsLoggedAndExits(t *testing.T) {
 }
 
 func TestSecurityAC3PORTOverridesTheDefault(t *testing.T) {
-	probe, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, port, err := net.SplitHostPort(probe.Addr().String())
-	probe.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-
+	port := freePort(t)
 	p, line := startServer(t, buildServer(t), port)
 	if want := "listening on :" + port; !strings.HasSuffix(line, want) {
 		t.Fatalf("first log line = %q, want it to end with %q", line, want)
 	}
 
-	// The server logs its address before it binds, so retry until it connects.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:"+port+"/todos", nil)
+	status, body, err := p.awaitAnswer(port, answerWait)
+	if err != nil {
+		t.Fatalf("GET /todos: %v", err)
+	}
+	if status != 200 || body != "[]" {
+		t.Fatalf("got %d %q, want 200 []", status, body)
+	}
+	t.Logf("qa: PORT=%s: GET /todos → %d %s", port, status, body)
+}
+
+func TestSecurityAC20FreePortIsReleasedAC2(t *testing.T) {
+	port := freePort(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		t.Fatalf("port %s is still taken: %v", port, err)
+	}
+	ln.Close()
+	t.Logf("qa: port %s is free after freePort", port)
+}
+
+func TestSecurityAC21SecondServerOnATakenPortAC3_AC4_AC5(t *testing.T) {
+	first, second, port := startOnTakenPort(t)
+	if !second.waitExit(t) {
+		t.FailNow()
+	}
+
+	select {
+	case <-first.exited:
+		t.Fatalf("first server exited, log: %q", first.log)
+	default:
+	}
+	status, body, err := first.awaitAnswer(port, answerWait)
+	if err != nil || status != 200 || body != "[]" {
+		t.Errorf("first server: got %d %q, error %v, want 200 []", status, body, err)
+	}
+
+	code, out := second.cmd.ProcessState.ExitCode(), second.log.String()
+	if code != 1 {
+		t.Errorf("second server: exit code = %d, want 1", code)
+	}
+	for _, want := range []string{
+		"listening on :" + port + "\n",
+		"listen tcp :" + port + ": bind: address already in use",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("second server: log lacks %q: %q", want, out)
+		}
+	}
+
+	// The first server answers on this port, but the second one has exited.
+	_, _, exitedErr := second.awaitAnswer(port, answerWait)
+	if exitedErr == nil || !strings.Contains(exitedErr.Error(), "address already in use") {
+		t.Errorf("exited server: got error %v, want one with its log", exitedErr)
+	}
+
+	// This listener takes connections but never answers a request.
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var resp *http.Response
-	for {
-		resp, err = http.DefaultClient.Do(req)
-		if err == nil {
-			break
-		}
-		if ctx.Err() != nil {
-			t.Fatalf("GET /todos: %v, log: %q", err, p.log)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	t.Cleanup(func() { silent.Close() })
+	_, silentPort, err := net.SplitHostPort(silent.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.StatusCode != 200 || string(body) != "[]" {
-		t.Fatalf("got %d %q, want 200 []", resp.StatusCode, body)
+	start := time.Now()
+	_, _, limitErr := first.awaitAnswer(silentPort, 200*time.Millisecond)
+	elapsed := time.Since(start)
+	if limitErr == nil || !strings.Contains(limitErr.Error(), "listening on :"+port) {
+		t.Errorf("silent port: got error %v, want one with the server log", limitErr)
 	}
-	t.Logf("qa: PORT=%s: GET /todos → %d %s", port, resp.StatusCode, body)
+	if elapsed > answerWait/2 {
+		t.Errorf("silent port: gave up after %v, want about 200ms", elapsed)
+	}
+	t.Logf("qa: first server answers %d %s; second exits with %d; exited: %v; silent port after %v: %v",
+		status, body, code, exitedErr, elapsed.Round(time.Millisecond), limitErr)
+}
+
+// wildcardListens parses src and counts its net.Listen calls. found has one
+// entry, starting with the file and line, for each call whose address is a
+// string literal with an empty host or the host 0.0.0.0.
+func wildcardListens(filename, src string) (found []string, calls int, err error) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filename, src, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Listen" {
+			return true
+		}
+		if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "net" {
+			return true
+		}
+		calls++
+		if len(call.Args) < 2 {
+			return true
+		}
+		lit, ok := call.Args[1].(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		addr, unquoteErr := strconv.Unquote(lit.Value)
+		if unquoteErr != nil {
+			err = unquoteErr
+			return false
+		}
+		host, _, splitErr := net.SplitHostPort(addr)
+		if splitErr != nil {
+			host = addr // an address without a port
+		}
+		if host == "" || host == "0.0.0.0" {
+			found = append(found, fmt.Sprintf("%s: net.Listen on all interfaces: %s", fset.Position(call.Pos()), lit.Value))
+		}
+		return true
+	})
+	return found, calls, err
+}
+
+func TestSecurityAC22WildcardListenIsReportedAC7(t *testing.T) {
+	// The call is on line 6 of this source.
+	const source = `package sample
+
+import "net"
+
+func listen(port string) (net.Listener, error) {
+	return net.Listen("tcp", %s)
+}
+`
+	const prefix = "sample.go:6:"
+	for _, tt := range []struct {
+		addr string // Go expression for the address
+		want bool   // whether the call is reported
+	}{
+		{`":0"`, true},
+		{`"0.0.0.0:0"`, true},
+		{"`:0`", true},
+		{`""`, true},
+		{`"0.0.0.0"`, true},
+		{`"127.0.0.1:0"`, false},
+		{`"localhost:0"`, false},
+		{`listenAddr(getenv)`, false},
+		{`"127.0.0.1:"+port`, false},
+	} {
+		t.Run(tt.addr, func(t *testing.T) {
+			found, calls, err := wildcardListens("sample.go", fmt.Sprintf(source, tt.addr))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if calls != 1 {
+				t.Errorf("calls = %d, want 1", calls)
+			}
+			if !tt.want {
+				if len(found) != 0 {
+					t.Errorf("found = %q, want nothing", found)
+				}
+				return
+			}
+			if len(found) != 1 {
+				t.Fatalf("found = %q, want one entry", found)
+			}
+			if !strings.HasPrefix(found[0], prefix) || !strings.Contains(found[0], tt.addr) {
+				t.Errorf("found %q, want it to start with %q and name %s", found[0], prefix, tt.addr)
+			}
+		})
+	}
+
+	found, calls, err := wildcardListens("sample.go", "package sample\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 || len(found) != 0 {
+		t.Errorf("source without net.Listen: got %d calls, found %q, want none", calls, found)
+	}
+	t.Logf("qa: a source without net.Listen has %d calls", calls)
+}
+
+func TestSecurityAC19NoWildcardListenAC1_AC6(t *testing.T) {
+	const name = "security_test.go"
+	src, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, calls, err := wildcardListens(name, string(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range found {
+		t.Error(f)
+	}
+	if calls == 0 {
+		t.Errorf("%s has no call to net.Listen", name)
+	}
+	t.Logf("qa: %s: looked at %d net.Listen calls", name, calls)
+}
+
+func TestSecurityAC23RepoRulesStillHoldAC8_AC9_AC10_AC11_AC12_AC13(t *testing.T) {
+	t.Run("AC8 test names, qa lines and no skips", TestSecurityAC18EveryNewTestLogsQAAndNeverSkips)
+	t.Run("AC9 no suppression comments", TestSecurityAC11NoSuppressionComments)
+	t.Run("AC10 server addresses", func(t *testing.T) {
+		bin := buildServer(t)
+		for _, tt := range []struct{ port, want string }{
+			{"", "listening on :8090"},
+			{"9000", "listening on :9000"},
+		} {
+			// The line is logged before the bind, so a taken port does not matter.
+			_, line := startServer(t, bin, tt.port)
+			if !strings.HasSuffix(line, tt.want) {
+				t.Errorf("PORT=%q: first log line = %q, want it to end with %q", tt.port, line, tt.want)
+			}
+		}
+	})
+	t.Run("AC11 CI script", TestSecurityAC15CIScriptReportsFailures)
+	t.Run("AC12 go.mod and go.sum", TestUpgradeAC6NoThirdPartyModuleChanged)
+	t.Run("AC12 imports", func(t *testing.T) {
+		f, err := parser.ParseFile(token.NewFileSet(), "security_test.go", nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, spec := range f.Imports {
+			path, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first, _, _ := strings.Cut(path, "/"); strings.Contains(first, ".") {
+				t.Errorf("security_test.go imports %s", path)
+			}
+		}
+	})
+	t.Run("AC13 default and overridden address", TestAC17PortDefaultsTo8090AndPORTOverrides)
+	t.Run("AC13 listen through listenAddr", func(t *testing.T) {
+		src, err := os.ReadFile("main_test.go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `ln, err := net.Listen("tcp", listenAddr(getenv))`
+		if !strings.Contains(string(src), want) {
+			t.Errorf("main_test.go lacks %q", want)
+		}
+	})
+	t.Logf("qa: checked the repo rules of AC8 to AC13")
 }

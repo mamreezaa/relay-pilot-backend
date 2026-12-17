@@ -42,13 +42,20 @@ func TestAC16EveryResponseIsJSON(t *testing.T) {
 	}
 }
 
-func TestAC37DeleteAndPatchTaskReturn404(t *testing.T) {
+func TestAC37DeleteTaskReturns405AndPatchWithoutBodyReturns400(t *testing.T) {
 	h := newHandler()
 	doRequest(t, h, "POST", "/todos", `{"title":"x"}`)
-	for _, m := range []string{"DELETE", "PATCH"} {
-		rec := doRequest(t, h, m, "/todos/1", "")
-		if rec.Code != 404 || rec.Body.String() != `{"error":"not found"}` {
-			t.Errorf("%s /todos/1: %d %s", m, rec.Code, rec.Body.String())
+	for _, c := range []struct {
+		method string
+		status int
+		resp   string
+	}{
+		{"DELETE", 405, `{"error":"method not allowed"}`},
+		{"PATCH", 400, `{"error":"title must be 1-200 characters"}`},
+	} {
+		rec := doRequest(t, h, c.method, "/todos/1", "")
+		if rec.Code != c.status || rec.Body.String() != c.resp {
+			t.Errorf("%s /todos/1: %d %s", c.method, rec.Code, rec.Body.String())
 		}
 	}
 }

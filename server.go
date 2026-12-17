@@ -45,6 +45,20 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return err == nil && json.Unmarshal(body, v) == nil
 }
 
+// requireTitle returns the trimmed title, or writes the 400 and reports false
+// when the body was not read or the title is missing or invalid. Call readJSON
+// in its own statement first: Go does not order it against reading the title
+// within one call's arguments.
+func requireTitle(w http.ResponseWriter, read bool, raw *string) (string, bool) {
+	if read && raw != nil {
+		if title, ok := validTitle(*raw); ok {
+			return title, true
+		}
+	}
+	writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
+	return "", false
+}
+
 func newHandler() *http.ServeMux {
 	s := newStore()
 	mux := http.NewServeMux()
@@ -53,13 +67,9 @@ func newHandler() *http.ServeMux {
 			Title   *string         `json:"title"`
 			GroupID json.RawMessage `json:"groupId"`
 		}
-		if !readJSON(w, r, &in) || in.Title == nil {
-			writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
-			return
-		}
-		title, ok := validTitle(*in.Title)
+		read := readJSON(w, r, &in)
+		title, ok := requireTitle(w, read, in.Title)
 		if !ok {
-			writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
 			return
 		}
 		groupID, ok := parseGroupID(in.GroupID)
@@ -100,13 +110,9 @@ func newHandler() *http.ServeMux {
 		var in struct {
 			Title *string `json:"title"`
 		}
-		if !readJSON(w, r, &in) || in.Title == nil {
-			writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
-			return
-		}
-		title, ok := validTitle(*in.Title)
+		read := readJSON(w, r, &in)
+		title, ok := requireTitle(w, read, in.Title)
 		if !ok {
-			writeError(w, http.StatusBadRequest, "title must be 1-200 characters")
 			return
 		}
 		t, ok := s.setTitle(id, title)

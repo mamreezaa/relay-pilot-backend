@@ -1,8 +1,14 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"sync"
+)
+
+var (
+	errNotFound  = errors.New("not found")
+	errNameTaken = errors.New("name taken")
 )
 
 // Todo is one task as it appears in the JSON API.
@@ -37,17 +43,8 @@ func newStore() *store {
 func (s *store) add(title string, groupID *int) (Todo, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if groupID != nil {
-		found := false
-		for _, g := range s.groups {
-			if g.ID == *groupID {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return Todo{}, false
-		}
+	if groupID != nil && s.groupIndex(*groupID) < 0 {
+		return Todo{}, false
 	}
 	s.nextID++
 	t := Todo{ID: s.nextID, Title: title, GroupID: groupID}
@@ -117,6 +114,44 @@ func (s *store) addGroup(name string) (Group, bool) {
 	g := Group{ID: s.nextGroupID, Name: name}
 	s.groups = append(s.groups, g)
 	return g, true
+}
+
+// groupIndex returns the position in s.groups of the group with the given ID,
+// or -1. The caller must hold s.mu.
+func (s *store) groupIndex(id int) int {
+	for i, g := range s.groups {
+		if g.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// hasGroup reports whether a group has the given ID.
+func (s *store) hasGroup(id int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.groupIndex(id) >= 0
+}
+
+// renameGroup changes the name of the group with the given ID and returns the
+// group. It returns errNotFound when no group has the ID and errNameTaken when
+// another group has the name (ignoring case); the check and rename share one
+// lock.
+func (s *store) renameGroup(id int, name string) (Group, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.groupIndex(id)
+	if i < 0 {
+		return Group{}, errNotFound
+	}
+	for _, g := range s.groups {
+		if g.ID != id && strings.EqualFold(g.Name, name) {
+			return Group{}, errNameTaken
+		}
+	}
+	s.groups[i].Name = name
+	return s.groups[i], nil
 }
 
 // listGroups returns a copy of all groups, oldest first; never nil.

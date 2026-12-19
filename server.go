@@ -135,6 +135,20 @@ func newHandler() *http.ServeMux {
 		}
 		writeJSON(w, http.StatusOK, t)
 	})
+	mux.HandleFunc("DELETE /todos/{id}", func(w http.ResponseWriter, r *http.Request) {
+		// Only the id counts; a request body is ignored.
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		t, ok := s.deleteTodo(id)
+		if !ok {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, t)
+	})
 	mux.HandleFunc("POST /groups", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Name *string `json:"name"`
@@ -190,7 +204,7 @@ func newHandler() *http.ServeMux {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	})
 	mux.HandleFunc("/todos/{id}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Allow", "PATCH")
+		w.Header().Set("Allow", "DELETE, PATCH")
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	})
 	mux.HandleFunc("/groups/{id}", func(w http.ResponseWriter, r *http.Request) {

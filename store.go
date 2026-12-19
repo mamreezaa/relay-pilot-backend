@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -95,6 +96,20 @@ func (s *store) setTitle(id int, title string) (Todo, bool) {
 		if s.todos[i].ID == id {
 			s.todos[i].Title = title
 			return s.todos[i], true
+		}
+	}
+	return Todo{}, false
+}
+
+// deleteTodo removes the task with the given ID and returns it; false when no
+// task has the ID. The others keep their order, and the ID is not used again.
+func (s *store) deleteTodo(id int) (Todo, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, t := range s.todos {
+		if t.ID == id {
+			s.todos = slices.Delete(s.todos, i, i+1)
+			return t, true
 		}
 	}
 	return Todo{}, false

@@ -38,6 +38,12 @@ Change a task's title (only the title changes):
 curl -i -X PATCH -d '{"title":"Oat milk"}' localhost:8090/todos/1
 ```
 
+Delete a task (the answer is the deleted task; its id is not used again):
+
+```
+curl -i -X DELETE localhost:8090/todos/1
+```
+
 Create a group (a name of 1-50 characters, unique ignoring case):
 
 ```

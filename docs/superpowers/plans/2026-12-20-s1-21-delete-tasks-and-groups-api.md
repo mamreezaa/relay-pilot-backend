@@ -97,12 +97,12 @@
 | `TestAC188OtherMethodsOnAGroupReturn405WithDeleteAndPatch` | Group `x`. `GET`, `POST`, `PUT` on `/groups/1` and `/groups/abc` → 405 `methodErr`, `Allow` exactly `allowItem`. `DELETE /groups` → 405, `Allow` exactly `GET, HEAD, POST`. `GET /groups` → unchanged |
 | `TestAC181NameOfADeletedGroupIsFreeAgain` | `Groceries`; `DELETE /groups/1`; `POST /groups` `{"name":"Groceries"}` → 201 `{"id":2,"name":"Groceries"}` |
 
-`TestAC184…` runs 20 rounds, each with a new handler and group 1 holding 20 tasks:
-  - 50 goroutines `POST /todos` `{"title":"x","groupId":1}`, one `DELETE /groups/1` and 4 readers start together on a closed channel, as in `TestAC131…`. Goroutines only collect results; no `t.Fatal` in them, and requests there use `h.ServeHTTP`, not `doRequest`.
+`TestAC184…` runs 200 rounds, each with a new handler and group 1 holding 20 tasks (20 rounds with 4 readers missed a deliberately split lock):
+  - 50 goroutines `POST /todos` `{"title":"x","groupId":1}`, one `DELETE /groups/1` and 64 readers start together on a closed channel, as in `TestAC131…`. Goroutines only collect results; no `t.Fatal` in them, and requests there use `h.ServeHTTP`, not `doRequest`.
   - Each POST is 201, or 400 with exactly `groupNotFound`. The DELETE is 200.
   - A reader repeats `GET /groups` until group 1 is missing, then does one `GET /todos`, which must hold no task with `groupId` 1. It must not be able to loop forever if the DELETE fails: it also stops when all writers are done and one more read was made.
   - After all goroutines: `GET /todos` holds no task with `groupId` 1.
-  - In the first round, log every POST and the DELETE as `qa:` lines; in the other rounds log one `qa:` summary line with the counts.
+  - In the first round, log every POST and the DELETE as `qa:` lines; after the last round log one `qa:` line with the totals over all rounds (rounds, 201s, 400s).
 
 - [ ] **Step 2: Run `go test ./... -run 'AC181|AC183|AC184|DeleteUnknownGroup|DeleteGroupIgnores|DeletedGroupID|AC188OtherMethodsOnAGroup'`.** Expected: FAIL, `DELETE /groups/1` answers 405.
 

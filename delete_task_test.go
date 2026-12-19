@@ -2,7 +2,7 @@ package main
 
 import "testing"
 
-// allowItem is the Allow header of a 405 on one task.
+// allowItem is the Allow header of a 405 on one task or group.
 const allowItem = "DELETE, PATCH"
 
 func TestAC182DeleteTaskReturnsItAndKeepsTheOthersInOrder(t *testing.T) {

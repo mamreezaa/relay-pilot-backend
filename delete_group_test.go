@@ -46,6 +46,7 @@ func TestAC184GroupAndItsTasksGoInOneStep(t *testing.T) {
 	// With fewer rounds or readers the test often misses a gap between the two deletes.
 	const rounds, tasks, posts, readers = 200, 20, 50, 64
 	const post = `{"title":"x","groupId":1}`
+	created, rejected := 0, 0 // over all rounds
 	for round := 1; round <= rounds; round++ {
 		h := newHandler()
 		serve := func(method, path, body string) *httptest.ResponseRecorder {
@@ -96,7 +97,6 @@ func TestAC184GroupAndItsTasksGoInOneStep(t *testing.T) {
 		close(written)
 		reading.Wait()
 
-		created, rejected := 0, 0
 		for _, rec := range posted {
 			if round == 1 {
 				t.Logf("qa: POST /todos %s → %d %s", post, rec.Code, rec.Body)
@@ -112,9 +112,6 @@ func TestAC184GroupAndItsTasksGoInOneStep(t *testing.T) {
 		}
 		if round == 1 {
 			t.Logf("qa: DELETE /groups/1 → %d %s", deleted.Code, deleted.Body)
-		} else {
-			t.Logf("qa: round %d: DELETE /groups/1 → %d, POST /todos → %d × 201, %d × 400",
-				round, deleted.Code, created, rejected)
 		}
 		wantResp(t, deleted, 200, `{"id":1,"name":"Groceries"}`)
 		// Every task was in group 1, so once it is gone the list must be empty.
@@ -128,6 +125,7 @@ func TestAC184GroupAndItsTasksGoInOneStep(t *testing.T) {
 		}
 		wantResp(t, serve("GET", "/todos", ""), 200, `[]`)
 	}
+	t.Logf("qa: total over %d rounds: POST /todos → %d × 201, %d × 400", rounds, created, rejected)
 }
 
 func TestAC185DeleteUnknownGroupReturns404AndChangesNothing(t *testing.T) {

@@ -42,7 +42,7 @@ func TestAC16EveryResponseIsJSON(t *testing.T) {
 	}
 }
 
-func TestAC37DeleteTaskReturns405AndPatchWithoutBodyReturns400(t *testing.T) {
+func TestAC37DeleteTaskReturns200AndPatchWithoutBodyReturns400(t *testing.T) {
 	h := newHandler()
 	doRequest(t, h, "POST", "/todos", `{"title":"x"}`)
 	for _, c := range []struct {
@@ -50,8 +50,8 @@ func TestAC37DeleteTaskReturns405AndPatchWithoutBodyReturns400(t *testing.T) {
 		status int
 		resp   string
 	}{
-		{"DELETE", 405, `{"error":"method not allowed"}`},
 		{"PATCH", 400, `{"error":"title must be 1-200 characters"}`},
+		{"DELETE", 200, `{"id":1,"title":"x","done":false,"groupId":null}`},
 	} {
 		rec := doRequest(t, h, c.method, "/todos/1", "")
 		if rec.Code != c.status || rec.Body.String() != c.resp {

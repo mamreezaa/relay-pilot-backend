@@ -136,7 +136,7 @@ func TestAC85WrongMethodAndUnknownGroupPathReturnJSON(t *testing.T) {
 	for _, m := range []string{"GET", "POST"} {
 		rec := doRequest(t, h, m, "/groups/1", "")
 		wantResp(t, rec, 405, `{"error":"method not allowed"}`)
-		if a := rec.Header().Get("Allow"); a != "PATCH" {
+		if a := rec.Header().Get("Allow"); a != allowItem {
 			t.Fatalf("%s /groups/1 Allow = %q", m, a)
 		}
 	}

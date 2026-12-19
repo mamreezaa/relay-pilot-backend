@@ -188,6 +188,7 @@ func newHandler() *http.ServeMux {
 		}
 		writeJSON(w, http.StatusOK, g)
 	})
+	mux.HandleFunc("DELETE /groups/{id}", byID(s.deleteGroup))
 	// Method-less fallbacks: wrong method on a known path -> JSON 405.
 	mux.HandleFunc("/todos", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "GET, HEAD, POST")
@@ -202,7 +203,7 @@ func newHandler() *http.ServeMux {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	})
 	mux.HandleFunc("/groups/{id}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Allow", "PATCH")
+		w.Header().Set("Allow", "DELETE, PATCH")
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	})
 	mux.HandleFunc("/todos/{id}/complete", func(w http.ResponseWriter, r *http.Request) {

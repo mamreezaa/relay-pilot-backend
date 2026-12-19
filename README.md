@@ -62,6 +62,12 @@ Rename a group (same rules as a new name; the group may keep its own name or cha
 curl -i -X PATCH -d '{"name":"Food"}' localhost:8090/groups/1
 ```
 
+Delete a group and all its tasks, open and done (the answer is the deleted group; its id is not used again):
+
+```
+curl -i -X DELETE localhost:8090/groups/1
+```
+
 Create a task in a group (`groupId` is optional; every task in a response has `groupId`, `null` when it has no group):
 
 ```

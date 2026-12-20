@@ -73,11 +73,11 @@ func TestAC133OtherMethodsOnATaskReturn405(t *testing.T) {
 	h := newHandler()
 	doRequest(t, h, "POST", "/todos", `{"title":"x"}`)
 	for _, path := range []string{"/todos/1", "/todos/99", "/todos/abc"} {
-		for _, m := range []string{"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"} {
+		for _, m := range []string{"GET", "HEAD", "POST", "PUT", "OPTIONS"} {
 			rec := doRequest(t, h, m, path, "")
 			wantResp(t, rec, 405, methodErr)
-			if a := rec.Header().Get("Allow"); a != "PATCH" {
-				t.Errorf("%s %s: Allow = %q, want PATCH", m, path, a)
+			if a := rec.Header().Get("Allow"); a != allowItem {
+				t.Errorf("%s %s: Allow = %q, want %q", m, path, a, allowItem)
 			}
 		}
 	}

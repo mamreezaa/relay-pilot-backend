@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -100,6 +101,20 @@ func (s *store) setTitle(id int, title string) (Todo, bool) {
 	return Todo{}, false
 }
 
+// deleteTodo removes the task with the given ID and returns it; false when no
+// task has the ID. The others keep their order, and the ID is not used again.
+func (s *store) deleteTodo(id int) (Todo, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, t := range s.todos {
+		if t.ID == id {
+			s.todos = slices.Delete(s.todos, i, i+1)
+			return t, true
+		}
+	}
+	return Todo{}, false
+}
+
 // addGroup adds a group with the next sequential ID. It returns false when
 // the name is taken (ignoring case); the check and insert share one lock.
 func (s *store) addGroup(name string) (Group, bool) {
@@ -152,6 +167,24 @@ func (s *store) renameGroup(id int, name string) (Group, error) {
 	}
 	s.groups[i].Name = name
 	return s.groups[i], nil
+}
+
+// deleteGroup removes the group with the given ID and every task in it, and
+// returns the group; false when no group has the ID. Both go under one lock, so
+// no caller sees a task whose group is gone. The IDs are not used again.
+func (s *store) deleteGroup(id int) (Group, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.groupIndex(id)
+	if i < 0 {
+		return Group{}, false
+	}
+	g := s.groups[i]
+	s.groups = slices.Delete(s.groups, i, i+1)
+	s.todos = slices.DeleteFunc(s.todos, func(t Todo) bool {
+		return t.GroupID != nil && *t.GroupID == id
+	})
+	return g, true
 }
 
 // listGroups returns a copy of all groups, oldest first; never nil.

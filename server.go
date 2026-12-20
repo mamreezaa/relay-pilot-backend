@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -72,6 +74,43 @@ func requireGroupName(w http.ResponseWriter, read bool, raw *string) (string, bo
 	return "", false
 }
 
+// byID handles a route that needs only the {id} in its path: it answers 200 with
+// op's result, or 404 when the id is not a number or op does not find it. It
+// never reads the request body.
+func byID[T any](op func(int) (T, bool)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		v, ok := op(id)
+		if !ok {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, v)
+	}
+}
+
+// localOnly passes a request to next only when it comes from a loopback address
+// and its Host names this machine: localhost or a loopback address. The API has
+// no login and listens on every address, so the caller's address keeps the
+// network out. A web page can point its own name at 127.0.0.1 (DNS rebinding) to
+// call from this machine, but the browser then sends that name as Host.
+func localOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		caller, _, _ := net.SplitHostPort(r.RemoteAddr) // empty, so refused, when unreadable
+		host := (&url.URL{Host: r.Host}).Hostname()     // without port and brackets
+		if !net.ParseIP(caller).IsLoopback() ||
+			!strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func newHandler() *http.ServeMux {
 	s := newStore()
 	mux := http.NewServeMux()
@@ -100,19 +139,7 @@ func newHandler() *http.ServeMux {
 	mux.HandleFunc("GET /todos", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.list())
 	})
-	mux.HandleFunc("POST /todos/{id}/complete", func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.Atoi(r.PathValue("id"))
-		if err != nil {
-			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
-		t, ok := s.complete(id)
-		if !ok {
-			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
-		writeJSON(w, http.StatusOK, t)
-	})
+	mux.HandleFunc("POST /todos/{id}/complete", byID(s.complete))
 	mux.HandleFunc("PATCH /todos/{id}", func(w http.ResponseWriter, r *http.Request) {
 		// The id is checked before the body: an unknown id is 404 whatever the body is.
 		id, err := strconv.Atoi(r.PathValue("id"))
@@ -135,6 +162,7 @@ func newHandler() *http.ServeMux {
 		}
 		writeJSON(w, http.StatusOK, t)
 	})
+	mux.HandleFunc("DELETE /todos/{id}", byID(s.deleteTodo))
 	mux.HandleFunc("POST /groups", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Name *string `json:"name"`
@@ -180,6 +208,7 @@ func newHandler() *http.ServeMux {
 		}
 		writeJSON(w, http.StatusOK, g)
 	})
+	mux.HandleFunc("DELETE /groups/{id}", byID(s.deleteGroup))
 	// Method-less fallbacks: wrong method on a known path -> JSON 405.
 	mux.HandleFunc("/todos", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "GET, HEAD, POST")
@@ -190,11 +219,11 @@ func newHandler() *http.ServeMux {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	})
 	mux.HandleFunc("/todos/{id}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Allow", "PATCH")
+		w.Header().Set("Allow", "DELETE, PATCH")
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	})
 	mux.HandleFunc("/groups/{id}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Allow", "PATCH")
+		w.Header().Set("Allow", "DELETE, PATCH")
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	})
 	mux.HandleFunc("/todos/{id}/complete", func(w http.ResponseWriter, r *http.Request) {

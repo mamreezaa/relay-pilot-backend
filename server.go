@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -89,6 +91,24 @@ func byID[T any](op func(int) (T, bool)) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, v)
 	}
+}
+
+// localOnly passes a request to next only when it comes from a loopback address
+// and its Host names this machine: localhost or a loopback address. The API has
+// no login and listens on every address, so the caller's address keeps the
+// network out. A web page can point its own name at 127.0.0.1 (DNS rebinding) to
+// call from this machine, but the browser then sends that name as Host.
+func localOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		caller, _, _ := net.SplitHostPort(r.RemoteAddr) // empty, so refused, when unreadable
+		host := (&url.URL{Host: r.Host}).Hostname()     // without port and brackets
+		if !net.ParseIP(caller).IsLoopback() ||
+			!strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func newHandler() *http.ServeMux {

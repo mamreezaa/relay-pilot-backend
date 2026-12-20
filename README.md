@@ -6,9 +6,11 @@ The issue and the spec wiki live on `mamreezaa/relay-pilot`.
 ## Run
 
 ```
-go run .              # listens on :8090
-PORT=9000 go run .    # listens on :9000
+go run .              # listens on 127.0.0.1:8090
+PORT=9000 go run .    # listens on 127.0.0.1:9000
 ```
+
+The API has no login, so the server takes requests from the same machine only.
 
 Tasks and groups are kept in memory only; they are gone when the server stops.
 

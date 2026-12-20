@@ -426,8 +426,8 @@ func startOnTakenPort(t *testing.T) (first, second *serverProcess, port string) 
 
 func TestSecurityAC2DefaultPortIs8090(t *testing.T) {
 	_, line := startServer(t, buildServer(t), "")
-	if !strings.HasSuffix(line, "listening on :8090") {
-		t.Fatalf("first log line = %q, want it to end with %q", line, "listening on :8090")
+	if !strings.HasSuffix(line, "listening on 127.0.0.1:8090") {
+		t.Fatalf("first log line = %q, want it to end with %q", line, "listening on 127.0.0.1:8090")
 	}
 	t.Logf("qa: server without PORT logs %q", line)
 }
@@ -441,7 +441,7 @@ func TestSecurityAC2StartFailureIsLoggedAndExits(t *testing.T) {
 	if code <= 0 {
 		t.Errorf("exit code = %d, want a non-zero exit", code)
 	}
-	for _, want := range []string{"listening on :" + port + "\n", "address already in use"} {
+	for _, want := range []string{"listening on 127.0.0.1:" + port + "\n", "address already in use"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log lacks %q: %q", want, out)
 		}
@@ -452,7 +452,7 @@ func TestSecurityAC2StartFailureIsLoggedAndExits(t *testing.T) {
 func TestSecurityAC3PORTOverridesTheDefault(t *testing.T) {
 	port := freePort(t)
 	p, line := startServer(t, buildServer(t), port)
-	if want := "listening on :" + port; !strings.HasSuffix(line, want) {
+	if want := "listening on 127.0.0.1:" + port; !strings.HasSuffix(line, want) {
 		t.Fatalf("first log line = %q, want it to end with %q", line, want)
 	}
 
@@ -497,8 +497,8 @@ func TestSecurityAC21SecondServerOnATakenPortAC3_AC4_AC5(t *testing.T) {
 		t.Errorf("second server: exit code = %d, want 1", code)
 	}
 	for _, want := range []string{
-		"listening on :" + port + "\n",
-		"listen tcp :" + port + ": bind: address already in use",
+		"listening on 127.0.0.1:" + port + "\n",
+		"listen tcp 127.0.0.1:" + port + ": bind: address already in use",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("second server: log lacks %q: %q", want, out)
@@ -524,7 +524,7 @@ func TestSecurityAC21SecondServerOnATakenPortAC3_AC4_AC5(t *testing.T) {
 	start := time.Now()
 	_, _, limitErr := first.awaitAnswer(silentPort, 200*time.Millisecond)
 	elapsed := time.Since(start)
-	if limitErr == nil || !strings.Contains(limitErr.Error(), "listening on :"+port) {
+	if limitErr == nil || !strings.Contains(limitErr.Error(), "listening on 127.0.0.1:"+port) {
 		t.Errorf("silent port: got error %v, want one with the server log", limitErr)
 	}
 	if elapsed > answerWait/2 {
@@ -663,8 +663,8 @@ func TestSecurityAC23RepoRulesStillHoldAC8_AC9_AC10_AC11_AC12_AC13(t *testing.T)
 	t.Run("AC10 server addresses", func(t *testing.T) {
 		bin := buildServer(t)
 		for _, tt := range []struct{ port, want string }{
-			{"", "listening on :8090"},
-			{"9000", "listening on :9000"},
+			{"", "listening on 127.0.0.1:8090"},
+			{"9000", "listening on 127.0.0.1:9000"},
 		} {
 			// The line is logged before the bind, so a taken port does not matter.
 			_, line := startServer(t, bin, tt.port)

@@ -25,8 +25,8 @@ func getLogged(t *testing.T, url, path string) (int, string) {
 
 func TestAC17PortDefaultsTo8090AndPORTOverrides(t *testing.T) {
 	none := func(string) string { return "" }
-	if got := listenAddr(none); got != "127.0.0.1:8090" {
-		t.Fatalf("default addr = %q, want 127.0.0.1:8090", got)
+	if got := listenAddr(none); got != ":8090" {
+		t.Fatalf("default addr = %q, want :8090", got)
 	}
 	nine := func(k string) string {
 		if k == "PORT" {
@@ -34,8 +34,8 @@ func TestAC17PortDefaultsTo8090AndPORTOverrides(t *testing.T) {
 		}
 		return ""
 	}
-	if got := listenAddr(nine); got != "127.0.0.1:9000" {
-		t.Fatalf("PORT=9000 addr = %q, want 127.0.0.1:9000", got)
+	if got := listenAddr(nine); got != ":9000" {
+		t.Fatalf("PORT=9000 addr = %q, want :9000", got)
 	}
 
 	probe, err := net.Listen("tcp", "127.0.0.1:0")
@@ -65,50 +65,80 @@ func TestAC17PortDefaultsTo8090AndPORTOverrides(t *testing.T) {
 }
 
 func TestAC183OnlyThisMachineCanReachTheDeletes(t *testing.T) {
-	for _, envPort := range []string{"", "9000"} {
-		addr := listenAddr(func(k string) string {
-			if k == "PORT" {
-				return envPort
-			}
-			return ""
-		})
-		tcp, err := net.ResolveTCPAddr("tcp", addr)
-		if err != nil {
-			t.Fatalf("PORT=%q: resolve %q: %v", envPort, addr, err)
-		}
-		if !tcp.IP.IsLoopback() {
-			t.Errorf("PORT=%q: addr = %q, want a loopback address", envPort, addr)
-		}
-	}
+	const created, listed = `{"id":1,"name":"Groceries"}`, `[{"id":1,"name":"Groceries"}]`
 
+	h := localOnly(newHandler())
+	serve := func(remoteAddr, method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Host = "localhost:8090"
+		req.RemoteAddr = remoteAddr
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		t.Logf("qa: %s %s (caller: %q) %s → %d %s", method, path, remoteAddr, body, rec.Code, rec.Body)
+		return rec
+	}
+	const loopback = "127.0.0.1:1234"
+	wantResp(t, serve(loopback, "POST", "/groups", `{"name":"Groceries"}`), 201, created)
+	for _, caller := range []string{"192.0.2.1:1234", "[2001:db8::1]:1234", ""} {
+		wantResp(t, serve(caller, "DELETE", "/groups/1", ""), 403, `{"error":"forbidden"}`)
+	}
+	wantResp(t, serve("[::1]:1234", "GET", "/groups", ""), 200, listed)
+	wantResp(t, serve(loopback, "DELETE", "/groups/1", ""), 200, created)
+
+	// The same rule on the built server, called over the addresses of this machine.
 	port := freePort(t)
 	p, line := startServer(t, buildServer(t), port)
 	if _, _, err := p.awaitAnswer(port, answerWait); err != nil {
 		t.Fatal(err)
 	}
-	code, body := getLogged(t, "http://localhost:"+port, "/todos")
-	if code != 200 || body != "[]" {
-		t.Fatalf("localhost: got %d %q, want 200 []", code, body)
+	local := "http://localhost:" + port
+	resp, err := http.Post(local+"/groups", "application/json", strings.NewReader(`{"name":"Groceries"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 201 {
+		t.Fatalf("create status = %d, want 201", resp.StatusCode)
+	}
+	if code, body := getLogged(t, local, "/groups"); code != 200 || body != listed {
+		t.Fatalf("localhost: got %d %q, want 200 %s", code, body, listed)
 	}
 
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	tried := 0
+	// An empty Transport uses no proxy, so every answer is the server's own.
+	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{}}
+	tried, refused := 0, 0
 	for _, a := range addrs {
 		ipNet, ok := a.(*net.IPNet)
 		if !ok || !ipNet.IP.IsGlobalUnicast() {
 			continue
 		}
 		tried++
-		conn, err := net.DialTimeout("tcp", net.JoinHostPort(ipNet.IP.String(), port), time.Second)
-		if err == nil {
-			conn.Close()
-			t.Errorf("network address %d takes connections: anyone on the network can send DELETE /groups/{id} there", tried)
+		// The errors below can contain the address, so they are not printed.
+		req, err := http.NewRequest("DELETE", "http://"+net.JoinHostPort(ipNet.IP.String(), port)+"/groups/1", nil)
+		if err != nil {
+			t.Fatalf("network address %d: cannot make the request", tried)
 		}
+		req.Host = "localhost:" + port
+		resp, err := client.Do(req)
+		if err != nil {
+			continue // no answer, so nothing was deleted; checked below
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 403 {
+			t.Errorf("network address %d: DELETE /groups/1 → %d, want 403", tried, resp.StatusCode)
+			continue
+		}
+		refused++
 	}
-	t.Logf("qa: server logs %q; tried %d network addresses of this machine", line, tried)
+	if code, body := getLogged(t, local, "/groups"); code != 200 || body != listed {
+		t.Errorf("after the network calls: got %d %q, want 200 %s", code, body, listed)
+	}
+	t.Logf("qa: server logs %q; tried %d network addresses of this machine, %d answered 403", line, tried, refused)
 }
 
 func TestAC17NothingPersistsAcrossRestart(t *testing.T) {

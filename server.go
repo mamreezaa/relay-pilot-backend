@@ -93,14 +93,17 @@ func byID[T any](op func(int) (T, bool)) http.HandlerFunc {
 	}
 }
 
-// localOnly passes a request to next only when its Host names this machine:
-// localhost or a loopback address. The API has no login, and a web page can
-// point its own name at 127.0.0.1 (DNS rebinding) to reach it, but the browser
-// then sends that name as Host.
+// localOnly passes a request to next only when it comes from a loopback address
+// and its Host names this machine: localhost or a loopback address. The API has
+// no login and listens on every address, so the caller's address keeps the
+// network out. A web page can point its own name at 127.0.0.1 (DNS rebinding) to
+// call from this machine, but the browser then sends that name as Host.
 func localOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := (&url.URL{Host: r.Host}).Hostname() // without port and brackets
-		if !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
+		caller, _, _ := net.SplitHostPort(r.RemoteAddr) // empty, so refused, when unreadable
+		host := (&url.URL{Host: r.Host}).Hostname()     // without port and brackets
+		if !net.ParseIP(caller).IsLoopback() ||
+			!strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
 			writeError(w, http.StatusForbidden, "forbidden")
 			return
 		}

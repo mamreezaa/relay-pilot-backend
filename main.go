@@ -31,5 +31,5 @@ func newServer(addr string, handler http.Handler) *http.Server {
 func main() {
 	addr := listenAddr(os.Getenv)
 	log.Printf("listening on %s", addr)
-	log.Fatal(newServer(addr, newHandler()).ListenAndServe())
+	log.Fatal(newServer(addr, localOnly(newHandler())).ListenAndServe())
 }

@@ -11,6 +11,7 @@ PORT=9000 go run .    # listens on 127.0.0.1:9000
 ```
 
 The API has no login, so the server takes requests from the same machine only.
+The host in the URL must be `localhost` or a loopback address such as `127.0.0.1`.
 
 Tasks and groups are kept in memory only; they are gone when the server stops.
 
@@ -82,6 +83,7 @@ Errors:
 - `400 {"error":"group name must be 1-50 characters"}` when a group name is missing, empty or too long.
 - `409 {"error":"group already exists"}` when another group already has the name, on create or rename.
 - `400 {"error":"group not found"}` when a task's `groupId` names no group.
+- `403 {"error":"forbidden"}` when the request does not come from this machine or names another host.
 - `404 {"error":"not found"}` when a path or id does not exist.
 - `405 {"error":"method not allowed"}` when a path does not take the method, with the methods it takes in `Allow`.
 

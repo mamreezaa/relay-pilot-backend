@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -40,6 +42,59 @@ func TestAC183DeleteGroupKeepsOtherGroupsAndTheirTasks(t *testing.T) {
 	wantResp(t, doRequest(t, h, "DELETE", "/groups/4", ""), 200, `{"id":4,"name":"Empty"}`)
 	wantResp(t, doRequest(t, h, "GET", "/groups", ""), 200, groups)
 	wantResp(t, doRequest(t, h, "GET", "/todos", ""), 200, todos)
+}
+
+func TestAC183ForeignHostCannotDelete(t *testing.T) {
+	const forbidden = `{"error":"forbidden"}`
+	port := freePort(t)
+	p, _ := startServer(t, buildServer(t), port)
+	if _, _, err := p.awaitAnswer(port, answerWait); err != nil {
+		t.Fatal(err)
+	}
+	// send always connects to 127.0.0.1; only the Host header differs.
+	send := func(method, path, host, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req, err := http.NewRequest(method, "http://127.0.0.1:"+port+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+		rec.WriteHeader(resp.StatusCode)
+		if _, err := io.Copy(rec, resp.Body); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("qa: %s %s (Host: %s) %s → %d %s", method, path, host, body, rec.Code, rec.Body)
+		return rec
+	}
+
+	local := "127.0.0.1:" + port
+	wantResp(t, send("POST", "/groups", local, `{"name":"Groceries"}`), 201, `{"id":1,"name":"Groceries"}`)
+	wantResp(t, send("POST", "/todos", local, `{"title":"Buy milk","groupId":1}`), 201,
+		`{"id":1,"title":"Buy milk","done":false,"groupId":1}`)
+
+	for _, host := range []string{
+		"evil.example:" + port, "evil.example", "localhost.evil.example", "127.0.0.1.evil.example", "0.0.0.0:" + port,
+	} {
+		wantResp(t, send("DELETE", "/groups/1", host, ""), 403, forbidden)
+		wantResp(t, send("DELETE", "/todos/1", host, ""), 403, forbidden)
+	}
+	wantResp(t, send("GET", "/todos", "evil.example", ""), 403, forbidden)
+
+	todos := `[{"id":1,"title":"Buy milk","done":false,"groupId":1}]`
+	wantResp(t, send("GET", "/groups", local, ""), 200, `[{"id":1,"name":"Groceries"}]`)
+	wantResp(t, send("GET", "/todos", local, ""), 200, todos)
+	for _, host := range []string{
+		"localhost:" + port, "localhost", "LOCALHOST:" + port, "127.0.0.1", "127.0.0.2:" + port, "[::1]:" + port, "[::1]",
+	} {
+		wantResp(t, send("GET", "/todos", host, ""), 200, todos)
+	}
 }
 
 func TestAC184GroupAndItsTasksGoInOneStep(t *testing.T) {
